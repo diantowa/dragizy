@@ -24,7 +24,7 @@ body:
     id: sha256
     attributes:
       label: SHA-256 of the file
-      description: Shows that we look at the same file. `sha256sum file.deb` prints it.
+      description: Shows that we look at the same file. `sha256sum` and the name of the file prints it.
   - type: textarea
     id: what
     attributes:

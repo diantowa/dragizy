@@ -1,20 +1,29 @@
 [package]
 name = "dragizy"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Install Linux apps by dragging them onto a folder"
 license = "MIT"
 repository = "https://github.com/diantowa/dragizy"
 
+[features]
+default = ["window"]
+# Without it: a build for computers that have no desktop, with the same commands.
+window = ["dep:adw", "dep:gtk", "dep:futures-channel", "dep:futures-util"]
+# Puts everything into the program, so that it runs on any Linux.
+static = ["liblzma/static"]
+
 [dependencies]
-adw = { version = "0.9.2", package = "libadwaita", features = ["v1_5"] }
+adw = { version = "0.9.2", package = "libadwaita", features = ["v1_5"], optional = true }
 anyhow = "1.0.105"
+backhand = { version = "0.25.5", default-features = false, features = ["xz", "gzip", "zstd", "parallel"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
-futures-channel = "0.3.34"
-futures-util = "0.3.34"
+futures-channel = { version = "0.3.34", optional = true }
+futures-util = { version = "0.3.34", optional = true }
 goblin = { version = "0.10.7", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
-gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"], optional = true }
 liblzma = { version = "0.4.9", features = ["parallel"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 tar = "0.4.46"
 tempfile = "3.27.0"
 zstd = "0.14.5"

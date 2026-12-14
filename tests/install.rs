@@ -1,6 +1,7 @@
-use dragizy::{Dirs, Package, installed_version, remove};
+use dragizy::{Dirs, Kind, Package, installed_version, remove};
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -96,6 +97,82 @@ impl Home {
         )
     }
 
+    /// Files are a path, the content and the mode; a link has mode 0o120777.
+    fn rpm(&self, processor: &str, needs: &[&str], files: &[(&str, &[u8], u32)]) -> PathBuf {
+        let mut data = Vec::new();
+        let mut add = |name: &str, content: &[u8], mode: u32| {
+            let zero = 0;
+            let (size, name_size) = (content.len(), name.len() + 1);
+            data.extend(
+                format!(
+                    "070701{zero:08x}{mode:08x}{zero:08x}{zero:08x}{:08x}{zero:08x}{size:08x}\
+                     {zero:08x}{zero:08x}{zero:08x}{zero:08x}{name_size:08x}{zero:08x}",
+                    1
+                )
+                .as_bytes(),
+            );
+            data.extend(name.as_bytes());
+            data.push(0);
+            data.resize(data.len().next_multiple_of(4), 0);
+            data.extend(content);
+            data.resize(data.len().next_multiple_of(4), 0);
+        };
+        for (path, content, mode) in files {
+            let mode = if mode & 0o170_000 == 0 {
+                0o100_000 | mode
+            } else {
+                *mode
+            };
+            add(path, content, mode);
+        }
+        add("TRAILER!!!", b"", 0);
+
+        let mut out = vec![0xed, 0xab, 0xee, 0xdb, 3, 0, 0, 0];
+        out.resize(96, 0);
+        out.extend(tags(&[(1000, &["signature"])]));
+        out.resize(out.len().next_multiple_of(8), 0);
+        out.extend(tags(&[
+            (1000, &["my-app"]),
+            (1001, &["2.0"]),
+            (1022, &[processor]),
+            (1049, needs),
+            (1124, &["cpio"]),
+            (1125, &["gzip"]),
+        ]));
+        out.extend(gz(&data));
+        let path = self.dir.path().join("test.rpm");
+        fs::write(&path, out).unwrap();
+        path
+    }
+
+    /// A program of 64 bytes with an archive behind it.
+    fn image(&self, name: &str, entry: &str) -> PathBuf {
+        let mut header = vec![0; 64];
+        header[..11].copy_from_slice(b"\x7fELF\x02\x01\x01\0AI\x02");
+        header[16] = 2;
+        header[18] = if cfg!(target_arch = "aarch64") {
+            183
+        } else {
+            62
+        };
+        header[40] = 64;
+        header[58] = 64;
+        let mut archive = backhand::FilesystemWriter::default();
+        let mode = backhand::NodeHeader::new(0o755, 0, 0, 0);
+        let mut add = |path: &str, content: &[u8]| {
+            let content = std::io::Cursor::new(content.to_vec());
+            archive.push_file(content, path, mode).unwrap();
+        };
+        add("my-app.desktop", entry.as_bytes());
+        add("my-app.png", b"\x89PNG picture");
+        add("AppRun", b"#!/bin/sh\n");
+        let path = self.dir.path().join(name);
+        let mut out = std::io::Cursor::new(Vec::new());
+        archive.write(&mut out).unwrap();
+        fs::write(&path, [header, out.into_inner()].concat()).unwrap();
+        path
+    }
+
     fn open(&self, deb: &Path) -> Result<Package, String> {
         Package::open(deb, &self.dirs).map_err(|e| e.to_string())
     }
@@ -111,6 +188,8 @@ impl Home {
         text.lines()
             .filter(|l| {
                 !l.ends_with("test.deb")
+                    && !l.ends_with("test.rpm")
+                    && !l.ends_with("1.5.AppImage")
                     && !l.contains("mimeinfo.cache")
                     && !l.ends_with("history.tsv")
             })
@@ -121,6 +200,24 @@ impl Home {
 
 fn control(version: &str) -> String {
     format!("Package: my-app\nVersion: {version}\nArchitecture: all\nDescription: x\n")
+}
+
+/// A list of tagged texts as rpm writes them.
+fn tags(values: &[(u32, &[&str])]) -> Vec<u8> {
+    let (mut index, mut store) = (Vec::new(), Vec::new());
+    for (tag, texts) in values {
+        for part in [*tag, 8, store.len() as u32, texts.len() as u32] {
+            index.extend(part.to_be_bytes());
+        }
+        for text in *texts {
+            store.extend(text.as_bytes());
+            store.push(0);
+        }
+    }
+    let mut out = vec![0x8e, 0xad, 0xe8, 1, 0, 0, 0, 0];
+    out.extend((values.len() as u32).to_be_bytes());
+    out.extend((store.len() as u32).to_be_bytes());
+    [out, index, store].concat()
 }
 
 fn gz(data: &[u8]) -> Vec<u8> {
@@ -247,7 +344,7 @@ fn says_why_a_package_will_not_work() {
 
     let broken = home.dir.path().join("broken.deb");
     fs::write(&broken, "hello").unwrap();
-    assert!(home.open(&broken).unwrap_err().contains("not a .deb"));
+    assert!(home.open(&broken).unwrap_err().contains("not an app"));
     let whole = fs::read(home.app("1.0", &[])).unwrap();
     fs::write(&broken, &whole[..whole.len() / 2]).unwrap();
     assert!(home.open(&broken).is_err());
@@ -265,7 +362,8 @@ fn links_cannot_lead_out_of_the_package() {
         &files,
         &[("./usr/bin/evil", "../../../../../../bin/sh")],
     );
-    assert!(home.open(&deb).unwrap_err().contains("not an app"));
+    let problem = home.open(&deb).unwrap().problem.unwrap();
+    assert!(problem.text.contains("not an app"));
 }
 
 #[test]
@@ -401,12 +499,33 @@ fn understands_packages_that_count_on_their_script() {
 #[test]
 fn explains_other_kinds_of_files() {
     let home = Home::new();
-    let cases: [(&str, &[u8], &str); 5] = [
-        ("a.rpm", b"\xed\xab\xee\xdb\x03\x00\x00\x00", ".rpm file"),
-        ("a.AppImage", b"\x7fELF\x02\x01\x01\x00", "AppImage"),
-        ("setup.exe", b"MZ\x90\x00\x03\x00\x00\x00", "Windows"),
-        ("a.zip", b"PK\x03\x04\x14\x00\x00\x00", "compressed folder"),
-        ("a.txt", b"only some text", "not a .deb"),
+    let cases: [(&str, &[u8], &str); 6] = [
+        (
+            "a.rpm",
+            b"\xed\xab\xee\xdb\x03\x00\x00\x00 cut off",
+            "damaged",
+        ),
+        (
+            "a.AppImage",
+            b"\x7fELF\x02\x01\x01\x00 and more",
+            "very old kind",
+        ),
+        (
+            "a",
+            b"\x7fELF\x02\x01\x01\x00 and more",
+            "without an installer",
+        ),
+        (
+            "setup.exe",
+            b"MZ\x90\x00\x03\x00\x00\x00 and more",
+            "Windows",
+        ),
+        (
+            "a.zip",
+            b"PK\x03\x04\x14\x00\x00\x00 and more",
+            "compressed folder",
+        ),
+        ("a.txt", b"only some text", "not an app"),
     ];
     for (name, content, expected) in cases {
         let file = home.dir.path().join(name);
@@ -414,4 +533,105 @@ fn explains_other_kinds_of_files() {
         let error = home.open(&file).unwrap_err();
         assert!(error.contains(expected), "{name}: {error}");
     }
+}
+
+const ENTRY: &[u8] = b"[Desktop Entry]\nName=My App\nExec=my-app %U\nIcon=my-app\n";
+
+fn rpm_files() -> Vec<(&'static str, &'static [u8], u32)> {
+    vec![
+        ("./opt/my-app", b"", 0o040_755),
+        ("./opt/my-app/my-app", b"#!/bin/sh\n", 0o4755),
+        ("./usr/bin/my-app", b"/opt/my-app/my-app", 0o120_777),
+        ("./usr/share/applications/my-app.desktop", ENTRY, 0o644),
+        (
+            "./usr/share/icons/hicolor/64x64/apps/my-app.png",
+            b"icon",
+            0o644,
+        ),
+    ]
+}
+
+#[test]
+fn installs_and_removes_an_rpm() {
+    let home = Home::new();
+    let package = home.open(&home.rpm("noarch", &[], &rpm_files())).unwrap();
+    assert_eq!(
+        (
+            package.kind,
+            package.title.as_str(),
+            package.version.as_str()
+        ),
+        (Kind::Rpm, "My App", "2.0")
+    );
+    package.install().unwrap();
+    let program = fs::metadata(home.dirs.apps.join("my-app/opt/my-app/my-app")).unwrap();
+    assert_eq!(program.permissions().mode() & 0o7777, 0o755);
+    assert!(home.dirs.bin.join("my-app").exists());
+    remove("my-app", &home.dirs).unwrap();
+    assert_eq!(home.left(), Vec::<String>::new());
+}
+
+#[test]
+fn an_rpm_can_not_write_outside_its_folder() {
+    let home = Home::new();
+    let outside = home.rpm("noarch", &[], &[("../../evil", b"x", 0o644)]);
+    assert!(home.open(&outside).unwrap_err().contains("damaged"));
+
+    // A link first, then a file through it.
+    let place = home.dir.path().to_str().unwrap().to_owned();
+    let through: [(&str, &[u8], u32); 2] = [
+        ("./out", place.as_bytes(), 0o120_777),
+        ("./out/evil", b"x", 0o644),
+    ];
+    assert!(home.open(&home.rpm("noarch", &[], &through)).is_err());
+    assert!(!home.dir.path().join("evil").exists());
+}
+
+#[test]
+fn refuses_an_rpm_for_another_computer() {
+    let home = Home::new();
+    let other = home.rpm("s390x", &[], &rpm_files());
+    assert!(home.open(&other).unwrap_err().contains("s390x"));
+}
+
+#[test]
+fn installs_an_appimage_whole_and_keeps_the_file() {
+    let home = Home::new();
+    let entry = "[Desktop Entry]\nName=My App\nExec=AppRun --x %U\nIcon=my-app\n";
+    let file = home.image("My-App-1.5.AppImage", entry);
+    let package = home.open(&file).unwrap();
+    assert_eq!(
+        (
+            package.kind,
+            package.name.as_str(),
+            package.version.as_str()
+        ),
+        (Kind::AppImage, "my-app", "1.5")
+    );
+    let app = package.install().unwrap();
+    let installed = home.dirs.apps.join("my-app/app.AppImage");
+    assert_eq!(fs::read(&installed).unwrap(), fs::read(&file).unwrap());
+    let entry = fs::read_to_string(app.entry.unwrap()).unwrap();
+    assert!(entry.contains(&format!("Exec={} --x %U", installed.display())));
+    assert!(entry.contains("my-app/icon.png"));
+    remove("my-app", &home.dirs).unwrap();
+    assert_eq!(home.left(), Vec::<String>::new());
+    assert!(file.exists());
+}
+
+#[test]
+fn another_kind_of_file_replaces_the_same_app() {
+    let home = Home::new();
+    home.open(&home.app("1.0", &[])).unwrap().install().unwrap();
+    let entry = "[Desktop Entry]\nName=MY APP\nExec=AppRun\nIcon=my-app\n";
+    let package = home.open(&home.image("Other-1.5.AppImage", entry)).unwrap();
+    assert_eq!(package.installed.as_deref(), Some("1.0"));
+    package.install().unwrap();
+    assert_eq!(dragizy::apps::App::list(&home.dirs).len(), 1);
+    assert_eq!(
+        installed_version("my-app", &home.dirs).as_deref(),
+        Some("1.5")
+    );
+    remove("my-app", &home.dirs).unwrap();
+    assert_eq!(home.left(), Vec::<String>::new());
 }

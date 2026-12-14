@@ -9,7 +9,7 @@ most. Only the newest version gets fixes.
 
 ## What Dragizy protects you from
 
-- Scripts inside a package are never run.
+- Scripts inside a package are never run. An AppImage isn't started to find out what it is.
 - Dragizy doesn't run as root. When something needs a password, your system asks for it and
   Dragizy never sees it.
 - Files from a package can't land outside its own folder, except menu entries, icons and file
@@ -41,4 +41,4 @@ version tag can't be changed afterwards.
 Releases from 0.2.0 on are built on GitHub from the public code, which signs where each one
 came from:
 
-    gh attestation verify dragizy-v0.2.0-linux-x86_64.tar.gz --repo diantowa/dragizy
+    gh attestation verify dragizy-v0.3.0-linux-x86_64.tar.gz --repo diantowa/dragizy

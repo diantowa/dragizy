@@ -1,19 +1,26 @@
-//! Installs a .deb for the current user: no root, no dpkg.
+//! Installs a .deb, .rpm or AppImage for the current user: no root, no package manager.
 //!
 //! Opening a package unpacks and checks it but changes nothing the user can see.
 //! Installing then only moves a folder, so it feels instant.
 
+mod appimage;
 pub mod apps;
 mod archive;
+pub mod check;
+mod deb;
 mod entry;
 pub mod history;
+mod keys;
+mod rpm;
 pub mod system;
 pub mod update;
 
 use anyhow::{Context, Result, bail, ensure};
 use apps::{App, Source};
+use archive::Facts;
+pub use archive::Kind;
 use entry::Entry;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -44,6 +51,7 @@ impl Dirs {
 /// An unpacked and checked package, ready to install. Dropping it cleans up.
 #[derive(Debug)]
 pub struct Package {
+    pub kind: Kind,
     pub name: String,
     pub version: String,
     /// The name people know it by, such as "Claude".
@@ -67,16 +75,18 @@ pub struct Problem {
     pub text: String,
     /// What to ask the system for to solve it. Empty if something else is wrong.
     pub parts: Vec<String>,
+    /// It is made for the whole system, so the system's own software app may take it.
+    pub for_system: bool,
 }
 
 impl Package {
     /// Error messages from here are meant to be shown to the user.
-    pub fn open(deb: &Path, dirs: &Dirs) -> Result<Self> {
-        Self::open_with(deb, dirs, |_, _| ())
+    pub fn open(file: &Path, dirs: &Dirs) -> Result<Self> {
+        Self::open_with(file, dirs, |_, _| ())
     }
 
     /// Calls `report` with how far along it is, from 0 to 1, and what it does now.
-    pub fn open_with(deb: &Path, dirs: &Dirs, report: impl Fn(f64, &str)) -> Result<Self> {
+    pub fn open_with(file: &Path, dirs: &Dirs, report: impl Fn(f64, &str)) -> Result<Self> {
         fs::create_dir_all(&dirs.apps)?;
         clean_up(&dirs.apps);
         // Next to the apps, so installing is a rename and SELinux labels come out right.
@@ -85,66 +95,110 @@ impl Package {
             .tempdir_in(&dirs.apps)?;
         let root = staging.path().join("root");
         fs::create_dir(&root)?;
-        let control = archive::unpack(deb, &root, &|done| {
+        let Facts {
+            kind,
+            mut name,
+            mut version,
+            processor,
+            needs_32_bit,
+        } = archive::unpack(file, &root, &|done| {
             report(done * 0.85, "Unpacking the app");
         })?;
         report(0.87, "Looking at what it needs");
+        if let Some(processor) = processor.filter(|p| p != std::env::consts::ARCH) {
+            bail!("This app is made for another kind of computer ({processor}).");
+        }
 
-        let field = |key: &str| {
-            let line = control
-                .lines()
-                .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'));
-            line.map(|v| v.trim().to_owned())
-                .with_context(|| format!("This package has no {key}."))
+        let image = kind == Kind::AppImage;
+        let mut entries = if image {
+            Entry::of_image(&root, Path::new(IMAGE))?
+        } else {
+            Entry::find(&root)?
         };
-        let (name, version) = (field("Package")?, plain_version(&field("Version")?));
-        let valid = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "+-.".contains(c);
+        // A package can have helper entries, such as link handlers, that are not the app.
+        entries.sort_by_key(|e| e.hidden);
+        let main = entries.first().filter(|e| !e.hidden || image);
+        if let Some(main) = main.filter(|_| image) {
+            name = plain_name(&main.title);
+            version = main.version.clone().unwrap_or_default();
+            if version.is_empty() {
+                version = version_in(file).unwrap_or_default();
+            }
+            // Some write v1.2, which would read "Version v1.2".
+            if let Some(number) = version.strip_prefix('v')
+                && number.starts_with(|c: char| c.is_ascii_digit())
+            {
+                version = number.to_owned();
+            }
+        }
+        ensure!(
+            !image || !entries.is_empty(),
+            "This AppImage does not say which app is in it, so it can’t go in your app menu."
+        );
+        let valid = |c: char| c.is_ascii_alphanumeric() || "+-._".contains(c);
         ensure!(
             !name.starts_with('.') && !name.is_empty() && name.chars().all(valid),
             "This package has an invalid name."
         );
-        let architecture = field("Architecture")?;
-        let ours = if cfg!(target_arch = "aarch64") {
-            "arm64"
-        } else {
-            "amd64"
-        };
-        ensure!(
-            architecture == ours || architecture == "all",
-            "This app is made for another kind of computer ({architecture})."
-        );
 
-        let mut entries = Entry::find(&root)?;
-        // A package can have helper entries, such as link handlers, that are not the app.
-        entries.sort_by_key(|e| e.hidden);
-        let main = entries.first().filter(|e| !e.hidden);
-        let (title, icon, programs) = match main {
+        let (title, mut icon, mut programs) = match main {
             Some(main) => {
+                let icon = find_icon(&root, &main.icon).or_else(|| image_icon(&root));
                 let command = main.program.file_name().context("no program name")?;
                 let command = command.to_string_lossy().into_owned();
                 let program = vec![(command, main.program.clone())];
-                (main.title.clone(), find_icon(&root, &main.icon), program)
+                (main.title.clone(), icon, program)
             }
             None => {
                 entries.clear();
                 (name.clone(), None, commands(&root)?)
             }
         };
-        ensure!(
-            !programs.is_empty(),
-            "This package is not an app: it has nothing to open or to run."
-        );
-        let mut problem = check_services(&root, &title);
-        if problem.is_none() {
-            problem = check_32_bit(&control, &title)?;
+        let mut problem = if programs.is_empty() {
+            Some(Problem {
+                text: "This package is not an app: it has nothing to open or to run.".into(),
+                for_system: true,
+                ..Problem::default()
+            })
+        } else {
+            check_services(&root, &title)
+        };
+        if problem.is_none() && needs_32_bit {
+            problem = check_32_bit(&title)?;
         }
-        for (_, program) in &programs {
-            if problem.is_none() {
-                problem = check_program(&root, program, &title)?;
+        if image && let Some(main) = entries.first() {
+            let known = system_libraries(true)?;
+            let part = appimage::missing_part(file, |l| known.contains_key(l))?;
+            problem = match (part, main.inner_program(&root)) {
+                (Some(part), _) => Some(missing(&title, vec![part])),
+                (None, Some(program)) => check_needs(&root, root.join(program), &title, true)?,
+                (None, None) => None,
+            };
+            // Typed in a terminal it has its short name.
+            programs[0].0 = main.command_name().unwrap_or_else(|| name.clone());
+        } else {
+            for (_, program) in &programs {
+                if problem.is_none() {
+                    problem = check_program(&root, program, &title)?;
+                }
             }
         }
 
+        // The same app from another kind of file takes the place of the old one.
+        if let Some(same) = same_app(&name, &title, &entries, dirs) {
+            name = same;
+        }
+        let root = if image {
+            report(0.9, "Getting the files ready");
+            let whole = staging.path().join("whole");
+            icon = wrap_image(file, icon.as_deref(), &whole)?;
+            fs::remove_dir_all(&root)?;
+            whole
+        } else {
+            root
+        };
         Ok(Self {
+            kind,
             installed: installed_version(&name, dirs),
             problem,
             name,
@@ -162,7 +216,7 @@ impl Package {
     /// The commands it adds, if it is used in a terminal instead of opened from the menu.
     pub fn commands(&self) -> Vec<String> {
         let names = self.programs.iter().map(|(name, _)| name.clone());
-        if self.entries.is_empty() {
+        if self.entries.first().is_none_or(|e| e.terminal) {
             names.collect()
         } else {
             Vec::new()
@@ -194,7 +248,11 @@ impl Package {
         // Everything that can fail on the package's content happens before the old version goes.
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         for entry in &self.entries {
-            let icon = find_icon(&self.root, &entry.icon).map(|i| self.moved(&i, &home));
+            let icon = match self.kind {
+                Kind::AppImage => self.icon.clone(),
+                _ => find_icon(&self.root, &entry.icon),
+            };
+            let icon = icon.map(|i| self.moved(&i, &home));
             let text = entry.rewritten(&home.join(&entry.program), icon.as_deref());
             files.push((
                 self.dirs.share.join("applications").join(&entry.file_name),
@@ -303,7 +361,11 @@ pub fn remove(name: &str, dirs: &Dirs) -> Result<()> {
         plain && home.join(".files").is_file(),
         "{name} is not installed."
     );
-    ensure!(!is_running(&home), "Quit {name} first, then try again.");
+    if is_running(&home) {
+        let app = App::list(dirs).into_iter().find(|a| a.name == name);
+        let title = app.map_or_else(|| name.to_owned(), |a| a.title);
+        bail!("Quit {title} first, then try again.");
+    }
     for file in owned_files(&home) {
         let _ = fs::remove_file(file);
     }
@@ -351,11 +413,74 @@ fn is_running(home: &Path) -> bool {
         .any(|p| fs::read_link(p.path().join("exe")).is_ok_and(|exe| exe.starts_with(home)))
 }
 
-/// `1:2.3.4-5` is 2.3.4 to people: the rest is about the packaging.
-fn plain_version(version: &str) -> String {
-    let version = version.split_once(':').map_or(version, |(_, v)| v);
-    let version = version.rsplit_once('-').map_or(version, |(v, _)| v);
-    version.to_owned()
+/// What an AppImage is called in its folder. Without a version, so that an app which updates
+/// itself puts the new one in the same place.
+const IMAGE: &str = "app.AppImage";
+
+/// A folder with the AppImage as it is, and its icon.
+fn wrap_image(file: &Path, icon: Option<&Path>, root: &Path) -> Result<Option<PathBuf>> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir(root)?;
+    let to = root.join(IMAGE);
+    fs::copy(file, &to).context("There is not enough room for this app.")?;
+    fs::set_permissions(&to, fs::Permissions::from_mode(0o755))?;
+    let Some(icon) = icon else { return Ok(None) };
+    let bytes = fs::read(icon)?;
+    let kind = if bytes.starts_with(b"\x89PNG") {
+        "png"
+    } else {
+        "svg"
+    };
+    let to = root.join("icon").with_extension(kind);
+    fs::write(&to, bytes)?;
+    Ok(Some(to))
+}
+
+/// Every AppImage has its icon under this name as well.
+fn image_icon(root: &Path) -> Option<PathBuf> {
+    let icon = archive::resolve(root, Path::new(".DirIcon")).map(|f| root.join(f))?;
+    let start = fs::read(&icon).ok()?;
+    (start.starts_with(b"\x89PNG") || contains(&start, b"<svg")).then_some(icon)
+}
+
+/// "My App" becomes `my-app`, as most packages would call it.
+fn plain_name(title: &str) -> String {
+    let letters = title.chars().map(|c| match c {
+        c if c.is_ascii_alphanumeric() || c == '.' || c == '+' => c.to_ascii_lowercase(),
+        _ => '-',
+    });
+    let name: String = letters.collect();
+    let parts: Vec<_> = name.split('-').filter(|p| !p.is_empty()).collect();
+    parts.join("-").trim_start_matches('.').to_owned()
+}
+
+/// The version in a file name such as `Obsidian-1.15.1.AppImage`.
+fn version_in(file: &Path) -> Option<String> {
+    let name = file.file_stem()?.to_string_lossy().into_owned();
+    let parts = name.split(['-', '_', ' ']);
+    let version = |p: &&str| {
+        let number = p.strip_prefix('v').unwrap_or(p);
+        number.contains('.') && number.starts_with(|c: char| c.is_ascii_digit())
+    };
+    let found = parts.into_iter().find(version)?;
+    Some(found.trim_start_matches('v').to_owned())
+}
+
+/// The name under which this app is installed, if it came from another kind of file then.
+fn same_app(name: &str, title: &str, entries: &[Entry], dirs: &Dirs) -> Option<String> {
+    let main = entries.first()?;
+    let at = dirs.share.join("applications").join(&main.file_name);
+    let apps = App::list(dirs).into_iter();
+    let mut files = apps.filter(|a| a.source == Source::File);
+    let same = files.find(|app| {
+        app.name != name
+            && app.entry.as_ref().is_some_and(|entry| {
+                *entry == at || app.title.to_lowercase() == title.to_lowercase()
+            })
+    });
+    // Unless it is there under its own name too: then that one is meant.
+    same.filter(|_| installed_version(name, dirs).is_none())
+        .map(|a| a.name)
 }
 
 /// The programs a package puts where a terminal finds them.
@@ -393,6 +518,7 @@ fn check_services(root: &Path, title: &str) -> Option<Problem> {
     places.into_iter().any(has).then(|| Problem {
         text: format!("{title} needs parts that run for the whole system."),
         parts: Vec::new(),
+        for_system: true,
     })
 }
 
@@ -402,6 +528,7 @@ fn check_program(root: &Path, program: &Path, title: &str) -> Result<Option<Prob
         Ok(Some(Problem {
             text,
             parts: Vec::new(),
+            for_system: true,
         }))
     };
     let path = root.join(program);
@@ -410,7 +537,7 @@ fn check_program(root: &Path, program: &Path, title: &str) -> Result<Option<Prob
     // A program in its own folder finds its files next to itself. One in /usr/bin may
     // instead have the place of its files built in, and that place will not exist.
     if program.starts_with("usr/bin") || program.starts_with("usr/games") {
-        for shared in ["usr/share", "usr/lib"] {
+        for shared in ["usr/share", "usr/lib", "usr/lib64"] {
             for folder in fs::read_dir(root.join(shared))
                 .into_iter()
                 .flatten()
@@ -426,6 +553,10 @@ fn check_program(root: &Path, program: &Path, title: &str) -> Result<Option<Prob
                     "mime",
                     "pixmaps",
                     "lintian",
+                    ".build-id",
+                    "licenses",
+                    "appdata",
+                    "bash-completion",
                 ];
                 if !standard.iter().any(|s| folder.file_name() == *s)
                     && contains(&bytes, built_in.as_bytes())
@@ -444,17 +575,41 @@ fn check_program(root: &Path, program: &Path, title: &str) -> Result<Option<Prob
         }
         return Ok(None);
     }
-    let missing = missing_libraries(root, path)?;
-    if missing.is_empty() {
-        return Ok(None);
+    check_needs(root, path, title, false)
+}
+
+fn check_needs(root: &Path, program: PathBuf, title: &str, image: bool) -> Result<Option<Problem>> {
+    let needs = needs(root, program, image)?;
+    if !needs.missing.is_empty() {
+        return Ok(Some(missing(title, needs.missing)));
     }
-    Ok(Some(Problem {
+    Ok(needs.newer.map(|newer| Problem {
+        text: format!(
+            "{title} is made for a newer system than this one. It needs {newer}. Its website \
+             may have a version for older systems."
+        ),
+        ..Problem::default()
+    }))
+}
+
+fn missing(title: &str, parts: Vec<String>) -> Problem {
+    Problem {
         text: format!(
             "{title} needs parts this system does not have: {}",
-            missing.join(", ")
+            parts.join(", ")
         ),
-        parts: missing.iter().map(|l| format!("{l}{NATIVE}")).collect(),
-    }))
+        parts: parts
+            .iter()
+            .map(|p| {
+                if p.contains(".so") {
+                    format!("{p}{NATIVE}")
+                } else {
+                    p.clone()
+                }
+            })
+            .collect(),
+        for_system: false,
+    }
 }
 
 /// How packages mark a library for this kind of processor, next to a plain 32-bit one.
@@ -464,13 +619,35 @@ const NATIVE: &str = if cfg!(target_pointer_width = "64") {
     ""
 };
 
-/// Libraries that neither the system nor the package has. Looks through the package's
-/// own libraries too: an app often needs something only through one of its plugins.
-fn missing_libraries(root: &Path, program: PathBuf) -> Result<Vec<String>> {
+#[derive(Default)]
+struct Needs {
+    /// Libraries that neither the system nor the package has.
+    missing: Vec<String>,
+    /// A version of one that is newer than the system's, such as `GLIBC_2.42`.
+    newer: Option<String>,
+}
+
+/// Looks through the package's own libraries too: an app often needs something only through
+/// one of its plugins. An AppImage sets up its own places for libraries, so there every
+/// folder counts.
+fn needs(root: &Path, program: PathBuf, image: bool) -> Result<Needs> {
     let known = system_libraries(true)?;
-    let mut missing = Vec::new();
+    let mut offers: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut needs = Needs::default();
     let mut seen = HashSet::new();
     let mut places: Vec<PathBuf> = Vec::new();
+    if image {
+        for file in files_below(root)? {
+            let library = file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().contains(".so"));
+            if let Some(folder) = file.parent().filter(|_| library)
+                && !places.iter().any(|p| p == folder)
+            {
+                places.push(folder.to_owned());
+            }
+        }
+    }
     let mut todo = vec![program];
     while let Some(file) = todo.pop() {
         let bytes = fs::read(&file)?;
@@ -491,39 +668,83 @@ fn missing_libraries(root: &Path, program: PathBuf) -> Result<Vec<String>> {
                 places.push(place);
             }
         }
+        let mut from_system = HashSet::new();
         for library in &elf.libraries {
-            if !seen.insert((*library).to_owned()) {
-                continue;
-            }
             let bundled = places.iter().find_map(|place| {
                 let inside = place.strip_prefix(root).ok()?.join(library);
                 archive::resolve(root, &inside).map(|f| root.join(f))
             });
             match bundled {
-                Some(file) => todo.push(file),
-                None if known.contains(*library) => (),
-                None => missing.push((*library).to_owned()),
+                Some(file) if seen.insert((*library).to_owned()) => todo.push(file),
+                Some(_) => (),
+                None if known.contains_key(*library) => {
+                    from_system.insert(*library);
+                }
+                None if seen.insert((*library).to_owned()) => {
+                    needs.missing.push((*library).to_owned());
+                }
+                None => (),
+            }
+        }
+        for (library, version) in versions(&elf) {
+            if needs.newer.is_some() || !from_system.contains(library) {
+                continue;
+            }
+            let offered = offers
+                .entry(library.to_owned())
+                .or_insert_with(|| offered_versions(&known[library]));
+            // Without any the library has no versions at all, which is fine too.
+            if !offered.is_empty() && !offered.contains(version) {
+                needs.newer = Some(version.to_owned());
             }
         }
     }
-    missing.sort();
-    Ok(missing)
+    needs.missing.sort();
+    Ok(needs)
+}
+
+/// The versions of libraries that a program asks for, each with the library.
+fn versions<'a>(elf: &goblin::elf::Elf<'a>) -> Vec<(&'a str, &'a str)> {
+    let mut found = Vec::new();
+    for need in elf.verneed.iter().flat_map(|n| n.iter()) {
+        let library = elf.dynstrtab.get_at(need.vn_file);
+        for version in need.iter() {
+            // Weak ones are optional.
+            let weak = version.vna_flags & 2 != 0;
+            if let (Some(library), Some(name), false) =
+                (library, elf.dynstrtab.get_at(version.vna_name), weak)
+            {
+                found.push((library, name));
+            }
+        }
+    }
+    found
+}
+
+fn offered_versions(library: &Path) -> HashSet<String> {
+    let bytes = fs::read(library).unwrap_or_default();
+    let Ok(elf) = goblin::elf::Elf::parse(&bytes) else {
+        return HashSet::new();
+    };
+    let names = elf.verdef.iter().flat_map(|d| d.iter()).flat_map(|d| {
+        // The first is its own name, others are what it builds on.
+        d.iter()
+            .next()
+            .and_then(|a| elf.dynstrtab.get_at(a.vda_name))
+    });
+    names.map(str::to_owned).collect()
 }
 
 /// Steam and older games also need the 32-bit versions of common libraries.
-/// Nothing in the package shows which, except that it names packages for `i386`.
-fn check_32_bit(control: &str, title: &str) -> Result<Option<Problem>> {
-    let needs = control.lines().any(|l| {
-        let (key, value) = l.split_once(':').unwrap_or_default();
-        matches!(key, "Depends" | "Pre-Depends" | "Recommends") && value.contains("i386")
-    });
+fn check_32_bit(title: &str) -> Result<Option<Problem>> {
     let parts = ["libc.so.6", "libGL.so.1"];
-    if !needs || system_libraries(false)?.contains(parts[0]) {
+    if system_libraries(false)?.contains_key(parts[0]) {
         return Ok(None);
     }
     Ok(Some(Problem {
         text: format!("{title} needs 32-bit parts this system does not have."),
         parts: parts.map(str::to_owned).to_vec(),
+        for_system: false,
     }))
 }
 
@@ -531,11 +752,12 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-fn system_libraries(native: bool) -> Result<HashSet<String>> {
-    let out = Command::new("/sbin/ldconfig")
-        .arg("-p")
-        .output()
-        .context("could not run ldconfig")?;
+/// The libraries that the system knows, and where they are.
+fn system_libraries(native: bool) -> Result<HashMap<String, PathBuf>> {
+    // A few systems have none. Programs that bring everything along still work there.
+    let Ok(out) = Command::new("/sbin/ldconfig").arg("-p").output() else {
+        return Ok(HashMap::new());
+    };
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     Ok(text
         .lines()
@@ -543,8 +765,12 @@ fn system_libraries(native: bool) -> Result<HashSet<String>> {
             !cfg!(target_pointer_width = "64")
                 || l.split("=>").next().unwrap_or(l).contains("64") == native
         })
-        .filter_map(|l| l.split_whitespace().next())
-        .map(str::to_owned)
+        .filter_map(|l| {
+            let (name, path) = l.split_once(" => ")?;
+            Some((name.split_whitespace().next()?.to_owned(), path.into()))
+        })
+        // The first one listed is the one that is used.
+        .rev()
         .collect())
 }
 

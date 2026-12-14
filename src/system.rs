@@ -2,7 +2,6 @@
 //! four things: find an app, find a library, install, and list a package's menu entries.
 
 use anyhow::{Context, Result, bail};
-use gtk::glib;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -25,9 +24,9 @@ pub struct Native {
 impl System {
     /// None if this system has no package manager that Dragizy knows.
     pub fn detect() -> Option<Self> {
-        glib::find_program_in_path("pkexec")?;
+        find_program("pkexec")?;
         Some(Self {
-            zypper: glib::find_program_in_path("zypper")?,
+            zypper: find_program("zypper")?,
         })
     }
 
@@ -168,7 +167,7 @@ impl System {
         if let Some(other) = busy() {
             bail!("{other}");
         }
-        let rpm = glib::find_program_in_path("rpm").context("This system has no rpm.")?;
+        let rpm = find_program("rpm").context("This system has no rpm.")?;
         let out = Command::new("pkexec")
             .arg(rpm)
             .args(["-e", "--"])
@@ -243,6 +242,16 @@ fn read_step(line: &str, names: &mut Vec<String>) -> Option<(f64, String)> {
     );
     let text = format!("Installing {name} ({count} of {total})");
     Some((0.6 + part * 0.4, text))
+}
+
+/// Where a program is, if it is in one of the usual places.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(name))
+        .find(|f| fs::metadata(f).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
 const BUSY: &str = "Something else is installing software right now. Try again when it is done.";

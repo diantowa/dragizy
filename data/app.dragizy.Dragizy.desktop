@@ -6,4 +6,4 @@ Exec=dragizy %F
 Icon=app.dragizy.Dragizy
 Terminal=false
 Categories=System;PackageManager;
-MimeType=application/vnd.debian.binary-package;
+MimeType=application/vnd.debian.binary-package;application/x-rpm;application/vnd.appimage;

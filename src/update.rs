@@ -81,6 +81,8 @@ pub fn install(version: &str) -> Result<()> {
     let mut child = Command::new("sh")
         .arg("-s")
         .env("DRAGIZY_VERSION", format!("v{version}"))
+        // Without a window it stays that way. With one, the script looks at the system.
+        .envs((!cfg!(feature = "window")).then_some(("DRAGIZY_KIND", "terminal")))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

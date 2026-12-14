@@ -15,23 +15,23 @@ $('#no').innerHTML=['This app is made for another kind of computer (arm64).','De
  .map(t=>`<li><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M20.500 6.200a4 4 0 0 1 7 0l16.300 29.600a4 4 0 0 1-3.500 6H7.700a4 4 0 0 1-3.500-6z"/><path d="M24 17v12" stroke="#fafafa" stroke-width="4" stroke-linecap="round"/><circle cx="24" cy="35.500" r="2.400" fill="#fafafa"/></svg><h3>This app can’t be installed</h3><p>${t}</p></li>`).join('');
 
 $('#grid').innerHTML=[
- ['','Opens .deb files','Apps and terminal programs, into your home folder, without a password.','52% 30%'],
- ['try-a-real-package','Try one real app','Open a .deb you use and report what happened, also when it just worked.','No code, ten minutes'],
+ ['','Opens .deb files','Also on a Linux that isn’t Debian, into your home folder, without a password.','52% 30%'],
+ ['try-a-real-package','Try one real app','Open the file of an app you use and report what happened, also when it just worked.','No code, ten minutes'],
  ['paste-a-command','Read a pasted command','Turn “sudo dnf install vlc” into an icon, without running the text.','Rust, a new file'],
  ['','Checks before you drag','Wrong computer, missing library, no app inside.','60% 40%'],
- ['rpm-files','Open .rpm files','Into your home folder like a .deb, also when it was made for another distribution.','Being built for 0.3','soon'],
+ ['','Opens .rpm files','Made for another distribution? What counts is whether it works on yours.','25% 45%'],
  ['','Adds what is missing','One button, if your system has the library. Your system asks for the password.','35% 72%'],
- ['appimage','Take in AppImages','Read the name and icon, move it into place, add it to the menu.','Being built for 0.3','soon'],
+ ['','Takes in AppImages','They get a place, an icon and a menu entry. The file you downloaded stays.','80% 70%'],
  ['','Knows your system’s version','When the file can’t work, you get the app your system has. openSUSE first.','90% 20%'],
  ['app-updates','Announce app updates','Only with a list the maker signed, and always asking first.','Rust and signatures'],
  ['','The Applications window','Everything you installed in one place. Drag an app to the trash to remove it.','75% 62%'],
- ['terminal','Work in the terminal','Install, list and remove without a window, also where there is no desktop.','Being built for 0.3','soon'],
+ ['','Works in the terminal','Install, list and remove without a window, also where there is no desktop.','42% 25%'],
  ['','Shows every step','What it unpacks, downloads and installs, while it happens.','48% 75%'],
- ['','Mouse or keyboard','Drag, double-click or Enter, in light and dark.','20% 45%'],
+ ['compressed-folders','Open .tar.gz and .zip','Some apps come as a compressed folder. Find the program and the icon in it.','Rust, and careful guessing'],
  ['fedora-ubuntu','Your distribution','Run it on Fedora, Ubuntu or Arch and fix what breaks.','Packaging'],
  ['','Updates itself','It says when there is a newer Dragizy. You press Update.','66% 35%'],
- ['other-languages','Speak your language','Tell us which text confused you. Translating starts with 0.3.','Words, no code'],
-].map(([id,h,p,x,soon])=>id?`<li><a class="open${id==='try-a-real-package'?' easy':''}${soon?' soon':''}" href="${guide+id}"><h3>${h}</h3><p>${p}</p><small>${x}</small></a></li>`:`<li><div class="done" style="--at:${x}"><h3>${h}</h3><p>${p}</p></div></li>`).join('');
+ ['other-languages','Speak your language','Tell us which text confused you. Translating comes after that.','Words, no code'],
+].map(([id,h,p,x])=>id?`<li><a class="open${id==='try-a-real-package'?' easy':''}" href="${guide+id}"><h3>${h}</h3><p>${p}</p><small>${x}</small></a></li>`:`<li><div class="done" style="--at:${x}"><h3>${h}</h3><p>${p}</p></div></li>`).join('');
 
 // Where each part of a package goes. The bands show one picture, cut into paths.
 {

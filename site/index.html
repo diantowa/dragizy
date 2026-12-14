@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <title>Dragizy for Linux</title>
-<meta name="claude:search" content="Landing page for Dragizy, an open-source Linux app that installs .deb files by dragging them onto an Applications folder. Visitors drag a demo app in a working window, follow where each part of a package goes, see how it refuses, and pick an open piece to build. Near-black and white page with streaks of dragged blue, peach and coral.">
+<meta name="claude:search" content="Landing page for Dragizy, an open-source Linux app that installs .deb, .rpm and AppImage files by dragging them onto an Applications folder. Visitors drag a demo app in a working window, follow where each part of a package goes, see how it refuses, and pick an open piece to build. Near-black and white page with streaks of dragged blue, peach and coral.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Drag an app onto a folder and it is installed. An open-source installer for Linux, tried with ten real apps and looking for its first contributors.">
+<meta name="description" content="Drag an app onto a folder and it is installed. An open-source installer for Linux, for .deb, .rpm and AppImage files. Tried with real apps and looking for its first contributors.">
 <link rel="canonical" href="https://dragizy.diantowa.com/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://dragizy.diantowa.com/">
@@ -61,7 +61,7 @@
       <div class="pitch">
         <p>Dragizy opens the app file you downloaded, checks that it works on your system and puts it in place. Drag the icon onto the folder to see. It works right here.</p>
         <div class="cmd"><code id="line">curl -fsSL <span>https://dragizy.diantowa.com/install | sh</span></code><button class="btn fill" id="copy" type="button">Copy</button></div>
-        <p class="fine">For x86-64, with GTK 4.14 and libadwaita 1.5 or newer. No password, nothing to compile. <a href="install">Read the script</a></p>
+        <p class="fine">For x86-64. With GTK 4.14 and libadwaita 1.5 you get the window, on anything else the same in your terminal. No password, nothing to compile. <a href="install">Read the script</a></p>
       </div>
     </div>
   </div>
@@ -75,13 +75,13 @@
 
 <div class="paper">
 <section id="use"><div class="w">
-  <div class="head"><h2>Download it.<br>Drag it. Done.</h2><p>Once Dragizy is installed, press the Super (Windows) key and type its name. The first time, it shows what it does and offers to open your .deb files from then on.</p></div>
+  <div class="head"><h2>Download it.<br>Drag it. Done.</h2><p>Once Dragizy is installed, press the Super (Windows) key and type its name. The first time, it shows what it does and offers to open your app files from then on.</p></div>
   <ol class="use">
-    <li><img src="art/use-check.webp" alt="Dragizy’s window with a progress bar and the steps Unpacking the app, Looking at what it needs and Asking your system about it" width="1120" height="760" loading="lazy"><h3>Open the .deb</h3><p>Double-click the file you downloaded. Dragizy checks it and shows every step while it does.</p></li>
+    <li><img src="art/use-check.webp" alt="Dragizy’s window with a progress bar and the steps Unpacking the app, Looking at what it needs and Asking your system about it" width="1120" height="760" loading="lazy"><h3>Open the file</h3><p>Double-click the .deb, .rpm or AppImage you downloaded. Dragizy checks it and shows every step while it does.</p></li>
     <li><img src="art/use-drag.webp" alt="The LocalSend icon on its way to the Applications folder" width="1120" height="760" loading="lazy"><h3>Drag it onto the folder</h3><p>That is the whole install. The app is in your menu, like any other.</p></li>
     <li><img src="art/use-trash.webp" alt="The list of installed apps. LocalSend is being dragged to a trash that says Drop here to remove" width="1120" height="760" loading="lazy"><h3>Drag it out again</h3><p>Open Dragizy without a file to see everything you installed. Lift an app and the trash appears.</p></li>
   </ol>
-  <p class="plan"><b>.deb</b> works today. <b>.rpm</b>, <b>AppImage</b> and a version for the terminal are being built for 0.3.</p>
+  <p class="plan"><b>No mouse around?</b> <code>dragizy install FILE</code>, <code>dragizy list</code> and <code>dragizy remove NAME</code> do the same, and <code>dragizy tui</code> is all of it on one screen.</p>
 </div></section>
 
 <section id="inside"><div class="w">
@@ -99,7 +99,7 @@
 </div>
 
 <section class="board" id="board"><div class="w">
-  <div class="head"><h2>Eight in place.<br>Three on the way.<br>Five open.</h2><p>Chrome, VS Code, Discord, Slack, Obsidian, Zoom and LocalSend install and open on openSUSE Leap 16.1. Nobody else has touched the code yet. The first people in get to shape it.</p></div>
+  <div class="head"><h2>Ten in place.<br>Six open.</h2><p>Chrome, Brave, VS Code, Discord, Slack, Obsidian, Joplin and Zoom install and open on openSUSE Leap 16.1. Nobody else has touched the code yet. The first people in get to shape it.</p></div>
   <ul class="grid" id="grid"></ul>
 </div></section>
 

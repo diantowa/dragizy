@@ -1,10 +1,10 @@
 //! What was installed, when and from where: one line of text each, only on this computer.
 
 use crate::Dirs;
-use gtk::glib;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
+use std::process::Command;
 
 pub fn file(dirs: &Dirs) -> PathBuf {
     dirs.share.join("dragizy/history.tsv")
@@ -12,8 +12,13 @@ pub fn file(dirs: &Dirs) -> PathBuf {
 
 /// A history that cannot be written never stops an install.
 pub fn add(dirs: &Dirs, action: &str, from: &str, name: &str, version: &str) {
-    let now = glib::DateTime::now_local().and_then(|t| t.format("%Y-%m-%d %H:%M"));
-    let fields = [now.as_deref().unwrap_or("?"), action, name, version, from];
+    // The local time, which the standard library can't tell.
+    let now = Command::new("date").arg("+%Y-%m-%d %H:%M").output();
+    let now = now.map_or_else(
+        |_| "?".into(),
+        |o| String::from_utf8_lossy(&o.stdout).trim().to_owned(),
+    );
+    let fields = [now.as_str(), action, name, version, from];
     let line = fields.map(|f| f.replace(['\t', '\n'], " ")).join("\t") + "\n";
     let file = file(dirs);
     let _ = file.parent().map(fs::create_dir_all);

@@ -1,13 +1,10 @@
 //! The list of apps that Dragizy installed, whether from a file or from the system.
 //! One small text file each, so the window can show all of them in one place.
 
-use crate::{Dirs, history, system::System};
+use crate::{Dirs, history, keys, system::System};
 use anyhow::{Context, Result};
-use gtk::glib;
 use std::fs;
 use std::path::PathBuf;
-
-const GROUP: &str = "App";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
@@ -58,9 +55,8 @@ impl App {
     }
 
     fn read(record: &std::path::Path) -> Option<Self> {
-        let file = glib::KeyFile::new();
-        file.load_from_file(record, glib::KeyFileFlags::NONE).ok()?;
-        let get = |key| file.string(GROUP, key).ok().map(String::from);
+        let file = keys::Keys::read(record)?;
+        let get = |key| file.get(key);
         Some(Self {
             name: get("Package")?,
             title: get("Title")?,
@@ -81,18 +77,21 @@ impl App {
     }
 
     pub fn save(&self, dirs: &Dirs) -> Result<()> {
-        let file = glib::KeyFile::new();
-        file.set_string(GROUP, "Package", &self.name);
-        file.set_string(GROUP, "Title", &self.title);
-        file.set_string(GROUP, "Version", &self.version);
-        file.set_string(GROUP, "From", self.source.as_str());
-        file.set_string(GROUP, "Icon", &self.icon);
-        if let Some(entry) = &self.entry {
-            file.set_string(GROUP, "Entry", &entry.to_string_lossy());
+        let commands = self.commands.join(" ");
+        let entry = self.entry.as_ref().map(|e| e.to_string_lossy());
+        let mut values = vec![
+            ("Package", self.name.as_str()),
+            ("Title", &self.title),
+            ("Version", &self.version),
+            ("From", self.source.as_str()),
+            ("Icon", &self.icon),
+            ("Commands", &commands),
+        ];
+        if let Some(entry) = &entry {
+            values.push(("Entry", entry));
         }
-        file.set_string(GROUP, "Commands", &self.commands.join(" "));
         fs::create_dir_all(folder(dirs))?;
-        fs::write(self.record(dirs), file.to_data())?;
+        fs::write(self.record(dirs), keys::text("App", &values))?;
         Ok(())
     }
 

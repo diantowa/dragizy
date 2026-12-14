@@ -1,5 +1,26 @@
 # Changes
 
+## 0.3.0
+
+New:
+
+- `.rpm` files install like a `.deb`: in your home folder, without a password, and without
+  running their scripts. One that was made for another distribution works if your system has
+  the libraries it needs.
+- AppImages get a place, an icon and a menu entry. The name and the icon are read without
+  starting the app, and the file you downloaded stays where it is.
+- Dragizy works in a terminal: `dragizy install FILE`, `dragizy list`, `dragizy remove NAME` and
+  `dragizy update`. `dragizy tui` is all of it on one screen.
+- There is a second version without a window, for servers and older systems. The install
+  command picks the right one.
+- An app from another kind of file replaces the one you have. It says so first, and your
+  settings stay.
+- Drivers, VPNs and the like can be handed to your system's own software app with one button.
+- It now notices an app that is made for a newer system than yours, before you install it.
+
+The first time you open it, it asks once more which files it may open, because there are more of
+them now.
+
 ## 0.2.0
 
 New:

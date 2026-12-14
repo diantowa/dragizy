@@ -1,9 +1,9 @@
-//! The first page ever shown: what Dragizy can do, and whether it may open .deb files.
+//! The first page ever shown: what Dragizy can do, and whether it may open app files.
 //! Everything else is explained when it comes up, not here.
 
-use super::{APP_ID, MIME, Ui, demo::Demo, pill};
+use super::{APP_ID, Ui, demo::Demo, pill};
 use adw::prelude::*;
-use dragizy::Dirs;
+use dragizy::{Dirs, Kind};
 use gtk::{gio, glib};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -13,7 +13,7 @@ const ABOUT: [(&str, &str, &str); 3] = [
     (
         "folder-download-symbolic",
         "Drag an app in",
-        "Open a .deb file and drag the app onto the folder.",
+        "Open a .deb, .rpm or AppImage and drag the app onto the folder.",
     ),
     (
         "object-select-symbolic",
@@ -125,15 +125,25 @@ impl Welcome {
     }
 }
 
+/// Has another name than the one of 0.2, which only knew .deb files: everyone is asked once
+/// more.
 fn seen() -> Option<PathBuf> {
-    Some(Dirs::for_user().ok()?.share.join("dragizy/welcomed"))
+    Some(Dirs::for_user().ok()?.share.join("dragizy/welcomed-to-0.3"))
 }
 
-/// Dragizy's own menu entry, if .deb files open with something else now.
+/// Dragizy's own menu entry, if some of the files it knows open with something else now.
 fn could_open_files() -> Option<gio::AppInfo> {
     let id = format!("{APP_ID}.desktop");
     let is_ours = |app: &gio::AppInfo| app.id().is_some_and(|i| i == id);
-    if gio::AppInfo::default_for_type(MIME, false).is_some_and(|app| is_ours(&app)) {
+    let opens = |kind: Kind| gio::AppInfo::default_for_type(kind.mime(), false);
+    if Kind::ALL
+        .map(opens)
+        .iter()
+        .flatten()
+        .filter(|app| is_ours(app))
+        .count()
+        == Kind::ALL.len()
+    {
         return None;
     }
     // None as well if it is not installed, only tried out.
@@ -150,14 +160,17 @@ impl Ui {
         let ours = could_open_files();
         welcome.no.set_visible(ours.is_some());
         welcome.yes.set_label(if ours.is_some() {
-            "Open .deb Files with Dragizy"
+            "Open These Files with Dragizy"
         } else {
             "Get Started"
         });
         self.on_click(&welcome.no, |ui| ui.leave_welcome());
         self.on_click(&welcome.yes, move |ui| {
-            if let Some(Err(error)) = ours.as_ref().map(|o| o.set_as_default_for_type(MIME)) {
-                ui.toasts.add_toast(adw::Toast::new(error.message()));
+            for kind in Kind::ALL {
+                let ours = ours.as_ref();
+                if let Some(Err(error)) = ours.map(|o| o.set_as_default_for_type(kind.mime())) {
+                    ui.toasts.add_toast(adw::Toast::new(error.message()));
+                }
             }
             ui.leave_welcome();
         });

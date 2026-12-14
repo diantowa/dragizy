@@ -24,8 +24,13 @@ Then:
 This runs Dragizy from the build folder, so it doesn't show up in your app menu. To put your
 own build there, as people will get it:
 
+    rustup target add x86_64-unknown-linux-musl
     ./release.sh
     DRAGIZY_VERSION=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml) DRAGIZY_FROM=$PWD/dist sh site/install
+
+The second half of `release.sh` builds the version for the terminal as one file that needs
+nothing else. For that you also need a C compiler for musl (`musl-tools` on Ubuntu,
+`musl-gcc` on Fedora).
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works and where things are.
 
@@ -40,7 +45,7 @@ and the menu entries still go to your own folder:
 
 Without a window:
 
-    cargo run --example check -- *.deb
+    cargo run --example check -- *.deb *.rpm *.AppImage
 
 That says what Dragizy makes of each file: the name, what is missing, and whether the system
 has it. It installs nothing. It is the fastest way to work on recognizing apps.
@@ -53,16 +58,17 @@ Buttons that ask for a password change your real system, in any home folder.
 
     cargo fmt
     cargo clippy --all-targets
+    cargo clippy --all-targets --no-default-features
     cargo test
 
-The same three run on GitHub. New behavior comes with a test. If an app taught you something,
+The same four run on GitHub. The third is the version without a window. New behavior comes with a test. If an app taught you something,
 put the shape of its package in `tests/install.rs` and the reason in ARCHITECTURE.md.
 
 ## Jobs
 
 ### Try a real package
 
-No code. Open a `.deb` of an app you use and
+No code. Open the `.deb`, `.rpm` or AppImage of an app you use and
 [report what happened](https://github.com/diantowa/dragizy/issues/new?template=app.yml), also
 when it just worked. Use an app you can do without for a day.
 
@@ -72,23 +78,12 @@ Read `sudo zypper install vlc`, `dnf install` or `apt install`, take out the pac
 and find it for this system with `System::app`. Never run the text. `curl … | sh` is refused
 with an explanation.
 
-### RPM files
+### Compressed folders
 
-Being built for 0.3 by diantowa; ask in an issue before you start on it. They go into the home
-folder like a `.deb`, without a password and without running their scripts. The libraries a
-program needs decide whether it works here, not the distribution it was made for.
-
-### AppImage
-
-Being built for 0.3 by diantowa; ask in an issue before you start on it. The file stays whole.
-Its name and icon are read without running it, then it gets a place and a menu entry.
-
-### Terminal
-
-Being built for 0.3 by diantowa; ask in an issue before you start on it. `install`, `list` and
-`remove` as commands, and a small screen with the same steps as the window. It also has to run
-where there is no GTK. People get it finished, like the window: no Rust or other language
-needed to install it.
+Some apps come as a `.tar.gz`, `.tar.xz` or `.zip`: a folder with the program in it and no menu
+entry. Unpacking is the easy part; `src/archive.rs` already reads these. The work is finding the
+program, its name and its icon without running anything, and telling an app from source code.
+When it isn't clear, say so instead of guessing. Start with the real files of five apps.
 
 ### Fedora, Ubuntu
 
@@ -104,8 +99,8 @@ to check the signature, because that is the hard part.
 
 ### Other languages
 
-The texts are still changing. From 0.3 on they will be ready to translate. Until then, an
-issue that says which text confused you is worth more.
+The texts are still changing, so translating has to wait a little. Until then, an issue that
+says which text confused you is worth more.
 
 ## What stays
 
@@ -120,7 +115,7 @@ issue that says which text confused you is worth more.
 For whoever looks after the project:
 
 1. Set the version in `Cargo.toml`, run `cargo build`, and add it to CHANGELOG.md.
-2. Commit, then `git tag v0.2.0 && git push origin main v0.2.0`.
+2. Commit, then `git tag v0.3.0 && git push origin main v0.3.0`.
 3. GitHub builds it, tests it, signs where it was built, and publishes the release.
 
 Everyone who has Dragizy is offered the new version within a day, so try it first, as in

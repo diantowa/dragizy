@@ -104,7 +104,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .open{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Crect x='.75' y='.75' width='calc(100%25 - 1.5px)' height='calc(100%25 - 1.5px)' rx='17' fill='none' stroke='%236b7285' stroke-width='1.5' stroke-dasharray='6 7'/%3E%3C/svg%3E");transition:background-color 150ms ease-out}
 .open small{color:var(--sig)}.open h3::after{content:"+";float:right;font:500 26px/.8 var(--display);color:#8f97ab;margin-left:8px}
 @media(hover:hover){.open:hover{background-color:#8fb2ff1f}.open:hover h3{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}}
-.soon h3::after{content:none}.soon small::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:linear-gradient(135deg,#ffb27a,#ff5a36)}
+
 .easy{background-color:#8fb2ff;color:var(--night)}.easy p,.easy small,.easy h3::after{color:inherit!important}
 @media(hover:hover){.easy:hover{background-color:#b3cbff!important}}
 

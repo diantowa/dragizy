@@ -21,8 +21,8 @@ jobs:
           persist-credentials: false
       - name: The tag must be the version in Cargo.toml
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
-      - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev liblzma-dev
-      - run: rustup update stable && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libadwaita-1-dev liblzma-dev musl-tools
+      - run: rustup update stable && rustup default stable && rustup target add x86_64-unknown-linux-musl
       # No cache here: a release is built from the code alone.
       - run: ./release.sh
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

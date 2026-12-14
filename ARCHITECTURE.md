@@ -5,8 +5,9 @@ can search for them.
 
 ## The idea
 
-A `.deb` is an archive: the app's files, a description, and scripts that Debian would run as
-root. Dragizy uses the first two and never the scripts. So the whole job is:
+A `.deb` or an `.rpm` is an archive: the app's files, a description, and scripts that the system
+would run as root. Dragizy uses the first two and never the scripts. An AppImage is a small
+program with an archive behind it, and stays one file. So the whole job is:
 
 1. unpack the file next to where apps live
 2. work out what the app is, and whether it can work here
@@ -17,7 +18,7 @@ Steps 1 and 2 happen while the window opens. That is why letting go feels instan
 ## The path of a file
 
 ```
-            file.deb
+       .deb, .rpm, AppImage
                │
      Package::open_with          unpack into ~/.local/opt/.new.XXXX/root
                │                 find the menu entry, icon and program
@@ -41,41 +42,54 @@ Package::install_with     System::install_app
            App::save             now it is in the Applications window
 ```
 
+That picture is the window. The terminal starts with the same `check::check` and offers the same
+choices as questions.
+
 The file always comes first, because it is what the user chose. The system's version is the
 fallback, or a small button when both work.
 
 ## The code
 
 The library (`src/lib.rs` and the modules it names) does the work and knows nothing about the
-window. The program (`src/main.rs`, `list.rs`, `stage.rs`) is the window and decides nothing
-about packages. Keep it that way: it is what makes the work testable.
+window or the terminal. The program (`src/main.rs`, `src/window/`, `terminal.rs`, `tui.rs`) asks
+and shows, and decides nothing about packages. Keep it that way: it is what makes the work
+testable, and what lets it be built without GTK.
 
 | File | What is in it |
 | --- | --- |
 | `src/lib.rs` | `Package`: open, check, install. `remove`. `Dirs`: where everything goes. |
-| `src/archive.rs` | Unpacks a `.deb`, and follows links without leaving the package. |
+| `src/archive.rs` | Tells the kinds of files apart, and follows links without leaving the package. |
+| `src/deb.rs`, `rpm.rs`, `appimage.rs` | Each unpacks one kind, and returns the same `Facts`. |
+| `src/check.rs` | A file and what the system knows about the app, in one go. |
 | `src/entry.rs` | Finds, reads and rewrites menu entries (`.desktop` files). |
 | `src/system.rs` | `System`: the only file that talks to zypper, rpm and pkexec. |
 | `src/apps.rs` | `App`: the list of what was installed, from a file or from the system. |
 | `src/history.rs` | One line of text per install and removal. |
 | `src/update.rs` | Looks for a newer Dragizy and installs it. |
-| `src/main.rs` | The window: which page shows, and what each button does. |
-| `src/list.rs` | The Applications page with its trash. |
-| `src/welcome.rs` | The page at the first start, with the question about `.deb` files. |
-| `src/demo.rs` | The animation on that page: an app glides into the folder. |
-| `src/stage.rs` | The animation after the drop: folder, bar, check mark. |
-| `tests/install.rs` | Builds small `.deb` files and installs them in a scratch folder. |
+| `src/keys.rs` | The small text files with `Key=Value` lines. |
+| `src/main.rs` | Decides between the window and the terminal. |
+| `src/terminal.rs`, `tui.rs` | The commands, and the one screen of `dragizy tui`. |
+| `src/window/mod.rs` | The window: which page shows, and what each button does. |
+| `src/window/list.rs` | The Applications page with its trash. |
+| `src/window/welcome.rs` | The page at the first start, with the question about app files. |
+| `src/window/demo.rs` | The animation on that page: an app glides into the folder. |
+| `src/window/stage.rs` | The animation after the drop: folder, bar, check mark. |
+| `tests/install.rs` | Builds small files of each kind and installs them in a scratch folder. |
 | `examples/` | `check` and `install`: the same work without a window. |
 | `site/` | The website and the `curl` installer. Plain files, no build step. |
 
-Slow work runs in `gio::spawn_blocking`; its result comes back to the window in
+There are two builds. The usual one has the feature `window`. Without it GTK isn't needed, and
+with `static` it is one file that runs on any Linux. `site/install` picks one; both are called
+`dragizy` and know the same commands.
+
+In the window, slow work runs in `gio::spawn_blocking`; its result comes back to the window in
 `glib::spawn_future_local`. `Ui` counts loads, so a slow check can't replace a newer one.
 
 ## What it writes
 
 | Place | What |
 | --- | --- |
-| `~/.local/opt/<package>/` | The app, as it was in the package |
+| `~/.local/opt/<package>/` | The app, as it was in the package. For an AppImage, `app.AppImage` and its icon |
 | `~/.local/opt/<package>/.files` | Every file outside that folder that belongs to it |
 | `~/.local/opt/<package>/.version` | The installed version |
 | `~/.local/opt/.new.XXXX/` | A package being looked at. Deleted when the window closes |
@@ -93,8 +107,8 @@ something else, and the install stops rather than replace it.
 `~/.local/share/dragizy/latest` holds the newest version of Dragizy; its date says when that was
 last asked.
 
-`~/.local/share/dragizy/welcomed` is empty and means the welcome page was seen. Delete it to see
-the page again.
+`~/.local/share/dragizy/welcomed-to-0.3` is empty and means the welcome page was seen. Delete it
+to see the page again. It got its name when there were more kinds of files to ask about.
 
 There is no database. Everything can be read with a text editor, and deleting the `dragizy`
 folder loses only the list and the history.
@@ -115,6 +129,13 @@ candidates it would be a guess, so there is none.
 **The icon** (`find_icon`) has the name the entry gives, then an image in an `icons` folder
 with a similar name (Spotify), then an image called `logo` (Chrome).
 
+**An AppImage** has its entry and icon at the top of its archive. The name for its folder comes
+from the title, because it has no package name. The file goes in without its version in the
+name, so an app that updates itself stays in place.
+
+**The same app from another file** (`same_app`) has the same title or the same menu entry. It
+keeps the folder and takes the place of the old one.
+
 **No menu entry at all** means a terminal program, if there is something in `usr/bin`
 (ripgrep). If there isn't, it is not an app.
 
@@ -128,14 +149,16 @@ Nothing is run to find out. These checks read files:
 | `check_services` | Packages with system services, drivers or kernel modules |
 | `check_32_bit` | Steam and others that need 32-bit libraries |
 | `check_program` | Programs with a place under `/usr` built in, and programs that can't run |
-| `missing_libraries` | Programs whose libraries are neither here nor in the package |
+| `needs` | Programs whose libraries are neither here nor in the package, or too old here |
+| `appimage::missing_part` | AppImages that need FUSE when the system has none |
 
-`missing_libraries` also looks through the libraries the package brings, because an app often
+`needs` also looks through the libraries the package brings, because an app often
 needs something only through one of its plugins. It can't see what an app loads by itself
 later. Passing these checks means "nothing known is wrong", not "this works".
 
 A `Problem` has a text for the user and, if the system could solve it, the `parts` to ask for,
-such as `libXss.so.1()(64bit)`. Packages name their libraries in that form, so it works
+such as `libXss.so.1()(64bit)`. `for_system` marks packages that only make sense for the whole
+system; the window then offers the system's own software app. Packages name their libraries in that form, so it works
 without a table of names for each distribution.
 
 ## Using the system's packages
