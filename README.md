@@ -103,10 +103,9 @@ That helps as much as code.
 
 | Version | Plan |
 | --- | --- |
-| 0.3 | `.rpm` files and AppImages |
-| 0.4 | A version for the terminal, also for computers without a desktop |
+| 0.3, being built now | `.rpm` files, AppImages, and a version for the terminal that also runs without a desktop |
 
-All of it is open: [pick a job](CONTRIBUTING.md#jobs).
+Everything after that is open: [pick a job](CONTRIBUTING.md#jobs).
 
 ## Work on it
 

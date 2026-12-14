@@ -19,19 +19,19 @@ $('#grid').innerHTML=[
  ['try-a-real-package','Try one real app','Open a .deb you use and report what happened, also when it just worked.','No code, ten minutes'],
  ['paste-a-command','Read a pasted command','Turn “sudo dnf install vlc” into an icon, without running the text.','Rust, a new file'],
  ['','Checks before you drag','Wrong computer, missing library, no app inside.','60% 40%'],
- ['rpm-files','Hand over .rpm files','Through the system’s package manager, with real progress in the bar.','Planned for 0.3. Rust, starts in src/system.rs'],
+ ['rpm-files','Open .rpm files','Into your home folder like a .deb, also when it was made for another distribution.','Being built for 0.3','soon'],
  ['','Adds what is missing','One button, if your system has the library. Your system asks for the password.','35% 72%'],
- ['appimage','Take in AppImages','Read the name and icon, move it into place, add it to the menu.','Planned for 0.3. Rust, next to src/archive.rs'],
+ ['appimage','Take in AppImages','Read the name and icon, move it into place, add it to the menu.','Being built for 0.3','soon'],
  ['','Knows your system’s version','When the file can’t work, you get the app your system has. openSUSE first.','90% 20%'],
  ['app-updates','Announce app updates','Only with a list the maker signed, and always asking first.','Rust and signatures'],
  ['','The Applications window','Everything you installed in one place. Drag an app to the trash to remove it.','75% 62%'],
- ['terminal','Work in the terminal','Install, list and remove without a window, also where there is no desktop.','Planned for 0.4. Rust, uses src/lib.rs'],
+ ['terminal','Work in the terminal','Install, list and remove without a window, also where there is no desktop.','Being built for 0.3','soon'],
  ['','Shows every step','What it unpacks, downloads and installs, while it happens.','48% 75%'],
  ['','Mouse or keyboard','Drag, double-click or Enter, in light and dark.','20% 45%'],
  ['fedora-ubuntu','Your distribution','Run it on Fedora, Ubuntu or Arch and fix what breaks.','Packaging'],
  ['','Updates itself','It says when there is a newer Dragizy. You press Update.','66% 35%'],
  ['other-languages','Speak your language','Tell us which text confused you. Translating starts with 0.3.','Words, no code'],
-].map(([id,h,p,x])=>id?`<li><a class="open${id==='try-a-real-package'?' easy':''}" href="${guide+id}"><h3>${h}</h3><p>${p}</p><small>${x}</small></a></li>`:`<li><div class="done" style="--at:${x}"><h3>${h}</h3><p>${p}</p></div></li>`).join('');
+].map(([id,h,p,x,soon])=>id?`<li><a class="open${id==='try-a-real-package'?' easy':''}${soon?' soon':''}" href="${guide+id}"><h3>${h}</h3><p>${p}</p><small>${x}</small></a></li>`:`<li><div class="done" style="--at:${x}"><h3>${h}</h3><p>${p}</p></div></li>`).join('');
 
 // Where each part of a package goes. The bands show one picture, cut into paths.
 {

@@ -74,21 +74,21 @@ with an explanation.
 
 ### RPM files
 
-Planned for 0.3. Hand them to the system's package manager, with its own password prompt, and show its
-progress. `System::install_app` shows how both are done. Say it clearly when a file isn't
-signed by anyone the system knows.
+Being built for 0.3 by diantowa; ask in an issue before you start on it. They go into the home
+folder like a `.deb`, without a password and without running their scripts. The libraries a
+program needs decide whether it works here, not the distribution it was made for.
 
 ### AppImage
 
-Planned for 0.3. Read the name and icon, move the file into place, make it executable and add a menu entry.
+Being built for 0.3 by diantowa; ask in an issue before you start on it. The file stays whole.
+Its name and icon are read without running it, then it gets a place and a menu entry.
 
 ### Terminal
 
-Planned for 0.4: `install`, `list` and `remove` as commands, and a small screen with the same
-steps as the window. `src/lib.rs` already does the work without a window, and
-`examples/install.rs` uses it that way. It has to be a program of its own that doesn't need
-GTK, so it also runs where there is no desktop. People get it finished, like the window: no
-Rust or other language needed to install it.
+Being built for 0.3 by diantowa; ask in an issue before you start on it. `install`, `list` and
+`remove` as commands, and a small screen with the same steps as the window. It also has to run
+where there is no GTK. People get it finished, like the window: no Rust or other language
+needed to install it.
 
 ### Fedora, Ubuntu
 
