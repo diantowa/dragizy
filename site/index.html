@@ -36,7 +36,7 @@
       <div class="desk">
         <div class="win" id="win" role="group" aria-label="Try Dragizy">
           <canvas id="trail" aria-hidden="true"></canvas>
-          <span class="x" aria-hidden="true"></span>
+          <svg class="back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg><span class="x" aria-hidden="true"></span>
           <div class="row">
             <button class="tile" id="app" type="button" aria-label="Install Demo App">
               <svg viewBox="0 0 108 108" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffb27a"/><stop offset=".5" stop-color="#ff5a36"/><stop offset="1" stop-color="#c2185b"/></linearGradient></defs><rect x="4" y="4" width="100" height="100" rx="25" fill="url(#g)"/><rect x="4.75" y="4.75" width="98.5" height="98.5" rx="24.25" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><path d="M34 34h18a20 20 0 0 1 0 40H34z" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round"/></svg>
@@ -44,11 +44,11 @@
             </button>
             <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 3 9 9-9 9"/></svg>
             <div class="tile" id="folder">
-              <svg viewBox="0 0 108 108" aria-hidden="true"><path fill="#3584e4" d="M8 24a10 10 0 0 1 10-10h20c4 0 6 2 8 5l4 6h40a10 10 0 0 1 10 10v30H8z"/><rect x="8" y="31" width="92" height="66" rx="10" fill="#a4caee"/><path d="M9 41a9.500 9.500 0 0 1 9.500-9.500h71a9.500 9.500 0 0 1 9.500 9.500" fill="none" stroke="#fff" stroke-opacity=".55"/><g fill="#0b1f3390"><circle cx="44" cy="54" r="3"/><circle cx="54" cy="54" r="3"/><circle cx="64" cy="54" r="3"/><circle cx="44" cy="64" r="3"/><circle cx="54" cy="64" r="3"/><circle cx="64" cy="64" r="3"/><circle cx="44" cy="74" r="3"/><circle cx="54" cy="74" r="3"/><circle cx="64" cy="74" r="3"/></g></svg>
+              <svg viewBox="0 0 108 108" aria-hidden="true"><path fill="#438de6" d="M8 17a9 9 0 0 1 9-9h18c4 0 6.500 2 8 5l1.500 3c1 2 2.500 3 5 3H90a10 10 0 0 1 10 10v63a9 9 0 0 1-9 9H17a9 9 0 0 1-9-9z"/><path fill="#a4caee" d="M8 42a9 9 0 0 1 9-9h25c6 0 7.500-7 14-7h35a9 9 0 0 1 9 9v55a9 9 0 0 1-9 9H17a9 9 0 0 1-9-9z"/><g fill="#5a6f85"><circle cx="45.5" cy="51.5" r="2.2"/><circle cx="54" cy="51.5" r="2.2"/><circle cx="62.5" cy="51.5" r="2.2"/><circle cx="45.5" cy="60" r="2.2"/><circle cx="54" cy="60" r="2.2"/><circle cx="62.5" cy="60" r="2.2"/><circle cx="45.5" cy="68.5" r="2.2"/><circle cx="54" cy="68.5" r="2.2"/><circle cx="62.5" cy="68.5" r="2.2"/></g></svg>
               Applications
             </div>
           </div>
-          <p class="note">Version 1.0<br>Who made this file is not checked. Only install apps you trust.</p>
+          <p class="note"><b>Drag the icon onto the folder to install it.</b><br>Who made this file is not checked. Only install apps you trust.</p>
           <div id="ghost" aria-hidden="true"></div>
           <div id="bar" aria-hidden="true"><i></i><svg viewBox="0 0 72 72"><path pathLength="1" d="m22 37 10 10 19-21"/></svg></div>
           <div id="status" aria-live="polite"><b></b><span></span><br><button class="btn" id="again" type="button">Put it back</button></div>
@@ -61,7 +61,7 @@
       <div class="pitch">
         <p>Dragizy opens the app file you downloaded, checks that it works on your system and puts it in place. Drag the icon onto the folder to see. It works right here.</p>
         <div class="cmd"><code id="line">curl -fsSL <span>https://dragizy.diantowa.com/install | sh</span></code><button class="btn fill" id="copy" type="button">Copy</button></div>
-        <p class="fine">For x86-64. With GTK 4.14 and libadwaita 1.5 you get the window, on anything else the same in your terminal. No password, nothing to compile. <a href="install">Read the script</a></p>
+        <p class="fine">For x86-64. With GTK 4.14 and libadwaita 1.5 you get the window, on anything else the same in your terminal. No password, nothing to compile. <a href="install">Read the script</a> or <a href="https://github.com/diantowa/dragizy/releases/latest">see what’s new</a></p>
       </div>
     </div>
   </div>
@@ -78,8 +78,8 @@
   <div class="head"><h2>Download it.<br>Drag it. Done.</h2><p>Once Dragizy is installed, press the Super (Windows) key and type its name. The first time, it shows what it does and offers to open your app files from then on.</p></div>
   <ol class="use">
     <li><img src="art/use-check.webp" alt="Dragizy’s window with a progress bar and the steps Unpacking the app, Looking at what it needs and Asking your system about it" width="1120" height="760" loading="lazy"><h3>Open the file</h3><p>Double-click the .deb, .rpm or AppImage you downloaded. Dragizy checks it and shows every step while it does.</p></li>
-    <li><img src="art/use-drag.webp" alt="The LocalSend icon on its way to the Applications folder" width="1120" height="760" loading="lazy"><h3>Drag it onto the folder</h3><p>That is the whole install. The app is in your menu, like any other.</p></li>
-    <li><img src="art/use-trash.webp" alt="The list of installed apps. LocalSend is being dragged to a trash that says Drop here to remove" width="1120" height="760" loading="lazy"><h3>Drag it out again</h3><p>Open Dragizy without a file to see everything you installed. Lift an app and the trash appears.</p></li>
+    <li><img src="art/use-drag.webp" alt="The LocalSend icon being dragged onto the Applications folder, which lights up" width="1120" height="760" loading="lazy"><h3>Drag it onto the folder</h3><p>That is the whole install. The app is in your menu, like any other.</p></li>
+    <li><img src="art/use-trash.webp" alt="The list of installed apps: Brave, gh, KeePassXC and LocalSend. LocalSend is held over a red trash that says Drop here to remove" width="1120" height="760" loading="lazy"><h3>Drag it out again</h3><p>Open Dragizy without a file to see everything you installed. Lift an app and the trash appears.</p></li>
   </ol>
   <p class="plan"><b>No mouse around?</b> <code>dragizy install FILE</code>, <code>dragizy list</code> and <code>dragizy remove NAME</code> do the same, and <code>dragizy tui</code> is all of it on one screen.</p>
 </div></section>

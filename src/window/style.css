@@ -74,3 +74,6 @@ row.lifted { opacity: 0.35; }
 }
 /* The button follows the words. */
 .late.shown { transition-delay: 100ms; }
+
+/* Adwaita puts the words right on the bar. */
+progressbar > text { margin-bottom: 8px; }
