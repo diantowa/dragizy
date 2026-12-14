@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dragizy for Linux</title>
+<meta name="claude:search" content="Landing page for Dragizy, an open-source Linux app that installs .deb files by dragging them onto an Applications folder. Visitors drag a demo app in a working window, follow where each part of a package goes, see how it refuses, and pick an open piece to build. Near-black and white page with streaks of dragged blue, peach and coral.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Drag an app onto a folder and it is installed. An open-source installer for Linux, at version 0.1 and looking for its first contributors.">
+<link rel="canonical" href="https://dragizy.diantowa.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://dragizy.diantowa.com/">
+<meta property="og:title" content="Dragizy: let go, it’s installed">
+<meta property="og:description" content="Install Linux apps by dragging them onto a folder. Version 0.1, open source, and looking for its first contributors.">
+<meta property="og:image" content="https://dragizy.diantowa.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#07080d">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/outfit-500-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top w">
+  <a class="mark" href="#main"><img src="icon.svg" alt="" width="30" height="30">dragizy</a>
+  <nav aria-label="Main"><a href="#inside">How it works</a><a href="#board">What’s open</a><a class="btn line" href="https://github.com/diantowa/dragizy">GitHub</a></nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <img class="art" src="art/hand.webp" alt="" width="2200" height="1400" fetchpriority="high">
+  <div class="w">
+    <h1>Let go.<br>It’s installed.</h1>
+    <div class="play">
+      <div class="desk">
+        <div class="win" id="win" role="group" aria-label="Try Dragizy">
+          <canvas id="trail" aria-hidden="true"></canvas>
+          <span class="x" aria-hidden="true"></span>
+          <div class="row">
+            <button class="tile" id="app" type="button" aria-label="Install Demo App">
+              <svg viewBox="0 0 108 108" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffb27a"/><stop offset=".5" stop-color="#ff5a36"/><stop offset="1" stop-color="#c2185b"/></linearGradient></defs><rect x="4" y="4" width="100" height="100" rx="25" fill="url(#g)"/><rect x="4.75" y="4.75" width="98.5" height="98.5" rx="24.25" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="1.5"/><path d="M34 34h18a20 20 0 0 1 0 40H34z" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round"/></svg>
+              Demo App
+            </button>
+            <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 3 9 9-9 9"/></svg>
+            <div class="tile" id="folder">
+              <svg viewBox="0 0 108 108" aria-hidden="true"><path fill="#3584e4" d="M8 24a10 10 0 0 1 10-10h20c4 0 6 2 8 5l4 6h40a10 10 0 0 1 10 10v30H8z"/><rect x="8" y="31" width="92" height="66" rx="10" fill="#a4caee"/><path d="M9 41a9.500 9.500 0 0 1 9.500-9.500h71a9.500 9.500 0 0 1 9.500 9.500" fill="none" stroke="#fff" stroke-opacity=".55"/><g fill="#0b1f3390"><circle cx="44" cy="54" r="3"/><circle cx="54" cy="54" r="3"/><circle cx="64" cy="54" r="3"/><circle cx="44" cy="64" r="3"/><circle cx="54" cy="64" r="3"/><circle cx="64" cy="64" r="3"/><circle cx="44" cy="74" r="3"/><circle cx="54" cy="74" r="3"/><circle cx="64" cy="74" r="3"/></g></svg>
+              Applications
+            </div>
+          </div>
+          <p class="note">Version 1.0<br>Who made this file is not checked. Only install apps you trust.</p>
+          <div id="ghost" aria-hidden="true"></div>
+          <div id="bar" aria-hidden="true"><i></i><svg viewBox="0 0 72 72"><path pathLength="1" d="m22 37 10 10 19-21"/></svg></div>
+          <div id="status" aria-live="polite"><b></b><span></span><br><button class="btn" id="again" type="button">Put it back</button></div>
+        </div>
+        <div class="disk" aria-hidden="true">
+          <p id="disk-t">Nothing in your home folder yet</p>
+          <ul id="disk"><li>.local/opt/demo/</li><li>.local/share/applications/</li><li>.local/share/icons/</li><li>.local/bin/demo</li></ul>
+        </div>
+      </div>
+      <div class="pitch">
+        <p>Dragizy opens the app file you downloaded and puts it where Linux expects it. Drag the icon onto the folder to see. It works right here.</p>
+        <div class="cmd"><code id="line">curl -fsSL <span>https://dragizy.diantowa.com/install | sh</span></code><button class="btn fill" id="copy" type="button">Copy</button></div>
+        <p class="fine">Version 0.1 for x86-64, with GTK 4.14 and libadwaita 1.5 or newer. No password. <a href="install">Read the script</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="long"><div class="w">
+  <h2>The website has a .deb.<br>Your Linux isn’t Debian.</h2>
+  <ol id="long"></ol>
+  <p class="or"><span>Or drag it once.</span></p>
+</div></section>
+
+<div class="paper">
+<section id="inside"><div class="w">
+  <div class="head"><h2>Every part lands where Linux looks for it</h2><p>An app file is an archive with instructions. Dragizy unpacks and checks it while the window opens, so letting go only moves a folder. Everything stays inside your home folder.</p></div>
+  <figure class="flow">
+    <svg id="flow" viewBox="0 0 1168 520" role="img" aria-label="The app folder, menu entry and icon go to your home folder. The package’s own scripts stop and are never run."></svg>
+    <ul class="flow-s"><li><code>opt/Demo/</code><span>The app itself</span><code>~/.local/opt/demo/</code></li><li><code>demo.desktop</code><span>The menu entry</span><code>~/.local/share/applications/</code></li><li><code>demo.png</code><span>The icon</span><code>~/.local/share/icons/</code></li><li class="stop"><code>postinst</code><span>The package’s own script</span><b>Never run</b></li></ul>
+  </figure>
+</div></section>
+
+<section class="no"><div class="w">
+  <div class="head"><h2>When it says no,<br>it says why</h2><p>The check runs before you can drag, not after something broke. It looks at the kind of computer, the libraries the app starts with, and whether there is an app in there at all.</p></div>
+  <div class="cards"><img src="art/fall.webp" alt="" width="1800" height="800"><ul id="no"></ul></div>
+</div></section>
+</div>
+
+<section class="board" id="board"><div class="w">
+  <div class="head"><h2>Five pieces in place.<br>Seven still open.</h2><p>So far it has been tried on openSUSE Leap 16.1 with a test package. Real apps will find the rough edges, and nobody else has touched the code yet. The first people in get to shape it.</p></div>
+  <ul class="grid" id="grid"></ul>
+</div></section>
+
+<section class="join"><div class="w">
+  <div class="head"><h2>Be the first other name in the log</h2>
+  <div><pre tabindex="0" aria-label="Build commands"><code>git clone https://github.com/diantowa/dragizy
+cd dragizy &amp;&amp; cargo test
+cargo run -- ~/Downloads/some-app.deb</code></pre>
+  <p class="go"><a class="btn fill" href="https://github.com/diantowa/dragizy/blob/main/CONTRIBUTING.md">Read the guide</a><a class="btn line" href="https://github.com/diantowa/dragizy">See the code</a></p></div></div>
+</div></section>
+</main>
+
+<footer><div class="w"><span>MIT license</span><span>Rust and GTK 4</span><span>Made by <a href="https://diantowa.com">diantowa</a></span></div><p class="word" aria-hidden="true">dragizy</p></footer>
+<script src="site.js"></script>
+</body>
+</html>

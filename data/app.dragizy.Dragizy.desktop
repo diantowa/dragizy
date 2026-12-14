@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dragizy
+Comment=Install apps by dragging them
+Exec=dragizy %F
+Icon=app.dragizy.Dragizy
+Terminal=false
+Categories=System;PackageManager;
+MimeType=application/vnd.debian.binary-package;

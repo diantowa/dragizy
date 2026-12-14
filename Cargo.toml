@@ -1,0 +1,24 @@
+[package]
+name = "dragizy"
+version = "0.1.0"
+edition = "2024"
+description = "Install Linux apps by dragging them onto a folder"
+license = "MIT"
+repository = "https://github.com/diantowa/dragizy"
+
+[dependencies]
+adw = { version = "0.9.2", package = "libadwaita", features = ["v1_5"] }
+anyhow = "1.0.105"
+flate2 = "1.1.11"
+futures-channel = "0.3.34"
+futures-util = "0.3.34"
+goblin = { version = "0.10.7", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
+liblzma = "0.4.9"
+tar = "0.4.46"
+tempfile = "3.27.0"
+zstd = "0.14.5"
+
+[profile.release]
+lto = true
+strip = true

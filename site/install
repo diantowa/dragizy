@@ -1,0 +1,102 @@
+#!/bin/sh
+# Dragizy installer: curl -fsSL https://dragizy.diantowa.com/install | sh
+#
+# What it does, in order:
+#   1. checks that this system has what Dragizy needs
+#   2. downloads the latest release from https://github.com/diantowa/dragizy/releases
+#   3. checks its sha256
+#   4. puts it in ~/.local, with a menu entry and an icon. Never asks for a password.
+#
+# Settings, as environment variables:
+#   DRAGIZY_VERSION=v0.1.0   a given release instead of the latest
+#   DRAGIZY_FROM=/some/dir   a release that is already on this computer
+#
+# Remove it again: curl -fsSL https://dragizy.diantowa.com/install | sh -s -- --remove
+
+# Everything is inside main, called on the last line: a download cut short runs nothing.
+set -eu
+
+repo=diantowa/dragizy
+id=app.dragizy.Dragizy
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'dragizy install: %s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "needs $1"; }
+fetch() { curl --proto '=https' --tlsv1.2 -fsSL "$@"; }
+refresh() { command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$share/applications" >/dev/null 2>&1 || true; }
+
+libraries() {
+  PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null
+}
+
+main() {
+  [ "$(uname -s)" = Linux ] || fail "Dragizy is for Linux"
+  [ "$(id -u)" != 0 ] || fail "run this as yourself, not with sudo: it goes in your home folder"
+  [ -n "${HOME:-}" ] && [ -d "$HOME" ] || fail "HOME isn't set to your home folder"
+  bin=$HOME/.local/bin
+  share=${XDG_DATA_HOME:-$HOME/.local/share}
+
+  if [ "${1:-}" = --remove ]; then
+    rm -f "$bin/dragizy" "$share/applications/$id.desktop" "$share/icons/hicolor/scalable/apps/$id.svg"
+    refresh
+    say "Dragizy was removed. The apps you installed with it are still there."
+    return
+  fi
+
+  [ "$(uname -m)" = x86_64 ] || fail "there is no build for $(uname -m) yet; help is welcome: https://github.com/$repo"
+  need tar; need sha256sum; need mktemp
+  found=$(libraries)
+  if [ -n "$found" ]; then
+    for lib in libgtk-4.so.1 libadwaita-1.so.0; do
+      case $found in *"$lib"*) ;; *) fail "this system has no $lib: install GTK 4 and libadwaita first" ;; esac
+    done
+  fi
+
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' INT TERM
+  version=${DRAGIZY_VERSION:-}
+  if [ -n "${DRAGIZY_FROM:-}" ]; then
+    [ -n "$version" ] || fail "set DRAGIZY_VERSION too"
+  else
+    need curl
+    if [ -z "$version" ]; then
+      latest=$(curl --proto '=https' --tlsv1.2 -fsSLI -o /dev/null -w '%{url_effective}' \
+        "https://github.com/$repo/releases/latest") || fail "can't reach GitHub"
+      version=${latest##*/}
+    fi
+  fi
+  printf '%s' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "not a release: $version"
+  asset=dragizy-$version-linux-x86_64.tar.gz
+
+  if [ -n "${DRAGIZY_FROM:-}" ]; then
+    cp "$DRAGIZY_FROM/$asset" "$DRAGIZY_FROM/$asset.sha256" "$tmp/" || fail "no $asset in $DRAGIZY_FROM"
+  else
+    say "Downloading Dragizy $version"
+    url=https://github.com/$repo/releases/download/$version/$asset
+    fetch "$url" -o "$tmp/$asset" || fail "can't download $url"
+    fetch "$url.sha256" -o "$tmp/$asset.sha256" || fail "can't download the checksum"
+  fi
+  (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null 2>&1) || fail "checksum doesn't match: not installing"
+  tar -xzf "$tmp/$asset" -C "$tmp" dragizy "$id.desktop" "$id.svg" || fail "the archive is not complete"
+
+  # Run it before it replaces anything: an older system may lack something it needs.
+  if ! problem=$("$tmp/dragizy" --version 2>&1); then
+    say "$problem" >&2
+    fail "Dragizy doesn't run here. It needs GTK 4.14, libadwaita 1.5 and glibc 2.39 or newer (Ubuntu 24.04, openSUSE Leap 16)"
+  fi
+
+  mkdir -p "$bin" "$share/applications" "$share/icons/hicolor/scalable/apps"
+  # Copied next to its place first, so a running Dragizy is replaced in one step.
+  cp "$tmp/dragizy" "$bin/.dragizy.new" && chmod 755 "$bin/.dragizy.new" && mv -f "$bin/.dragizy.new" "$bin/dragizy"
+  sed "s|^Exec=dragizy|Exec=\"$bin/dragizy\"|" "$tmp/$id.desktop" > "$share/applications/$id.desktop"
+  cp "$tmp/$id.svg" "$share/icons/hicolor/scalable/apps/$id.svg"
+  refresh
+
+  say "Dragizy ${version#v} is in your app menu."
+  say ""
+  say "To open .deb files with a double-click:"
+  say "  xdg-mime default $id.desktop application/vnd.debian.binary-package"
+}
+
+main "$@"
