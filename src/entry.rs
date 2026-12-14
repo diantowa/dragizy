@@ -1,9 +1,11 @@
 //! Menu entries (.desktop files): what they run, and how to point them elsewhere.
 
 use crate::archive::resolve;
+use crate::files_below;
 use anyhow::Result;
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -22,24 +24,32 @@ pub struct Entry {
 impl Entry {
     /// Every entry that runs something from this package.
     pub fn find(root: &Path) -> Result<Vec<Self>> {
-        let mut entries = Vec::new();
-        for file in fs::read_dir(root.join("usr/share/applications"))
-            .into_iter()
-            .flatten()
-        {
-            let file = file?;
-            if file.file_type()?.is_file()
-                && file.path().extension().is_some_and(|e| e == "desktop")
-            {
-                let text = String::from_utf8_lossy(&fs::read(file.path())?).into_owned();
-                entries.extend(Self::parse(root, file.file_name(), text));
-            }
+        let all = files_below(root)?;
+        let usual = fs::read_dir(root.join("usr/share/applications"));
+        let usual = usual.into_iter().flatten().flatten();
+        let mut entries = Self::read(root, &all, usual.map(|f| f.path()));
+        if !entries.iter().any(|e| !e.hidden) {
+            // Some packages keep it with the app and let a script put it in place.
+            entries = Self::read(root, &all, all.iter().cloned());
         }
         entries.sort_by(|a, b| a.file_name.cmp(&b.file_name));
+        entries.dedup_by(|a, b| a.file_name == b.file_name);
         Ok(entries)
     }
 
-    fn parse(root: &Path, file_name: OsString, text: String) -> Option<Self> {
+    fn read(root: &Path, all: &[PathBuf], files: impl Iterator<Item = PathBuf>) -> Vec<Self> {
+        files
+            .filter(|f| f.extension().is_some_and(|e| e == "desktop"))
+            .filter_map(|file| {
+                // It can be a link, but only to a file in the package.
+                let real = resolve(root, file.strip_prefix(root).ok()?)?;
+                let text = String::from_utf8_lossy(&fs::read(root.join(real)).ok()?).into_owned();
+                Self::parse(root, all, file.file_name()?.to_owned(), text)
+            })
+            .collect()
+    }
+
+    fn parse(root: &Path, all: &[PathBuf], file_name: OsString, text: String) -> Option<Self> {
         let main = text
             .split("\n[")
             .find(|g| g.trim_start_matches('[').starts_with("Desktop Entry]"))?;
@@ -60,7 +70,8 @@ impl Entry {
         let program = places
             .iter()
             .find_map(|p| resolve(root, p))
-            .filter(|p| root.join(p).is_file())?;
+            .filter(|p| root.join(p).is_file())
+            .or_else(|| only_program(root, all, &command))?;
         let yes = |key| get(key).is_some_and(|v| v == "true");
         Some(Self {
             title: get("Name")?,
@@ -96,6 +107,22 @@ impl Entry {
         }
         out
     }
+}
+
+/// The program with this name, for a package whose script would have linked to it.
+fn only_program(root: &Path, all: &[PathBuf], command: &str) -> Option<PathBuf> {
+    let name = Path::new(command).file_name()?;
+    let runs = |f: &&PathBuf| {
+        f.file_name() == Some(name)
+            && fs::metadata(f).is_ok_and(|m| m.permissions().mode() & 0o100 != 0)
+    };
+    let mut found = all.iter().filter(runs);
+    let program = found.next()?;
+    // With two of them it would be a guess.
+    if found.next().is_some() {
+        return None;
+    }
+    program.strip_prefix(root).ok().map(Path::to_owned)
 }
 
 /// Splits off the program: `"/opt/My App/app" %U` gives `/opt/My App/app` and ` %U`.

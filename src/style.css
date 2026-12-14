@@ -5,6 +5,14 @@
 }
 .app { outline-offset: -2px; }
 .app.lifted { opacity: 0.25; }
+/* Only for someone's first app: the icon shows the way once. */
+.app.teach { animation: teach 1200ms cubic-bezier(0.2, 0, 0, 1) 700ms 1; }
+@keyframes teach {
+  from { transform: none; }
+  45% { transform: translateX(56px); }
+  60% { transform: translateX(56px); }
+  to { transform: none; }
+}
 .target:drop(active) {
   transform: scale(1.08);
   background-color: alpha(@accent_bg_color, 0.18);
@@ -19,6 +27,36 @@
   from { transform: translateX(-5px); }
   50% { transform: translateX(5px); }
   to { transform: translateX(-5px); }
+}
+
+/* Red only when it is about to matter, not on every row at once. */
+.remove { transition: color 150ms ease-out, background-color 150ms ease-out; }
+.remove:hover, .remove:focus-visible {
+  color: @error_color;
+  background-color: alpha(@error_color, 0.12);
+}
+row { transition: opacity 150ms ease-out; }
+row.lifted { opacity: 0.35; }
+.trash {
+  margin: 12px;
+  padding: 14px 24px;
+  border-radius: 99px;
+  font-weight: bold;
+  color: @popover_fg_color;
+  background-color: @popover_bg_color;
+  box-shadow: 0 0 0 1px alpha(black, 0.08), 0 4px 14px alpha(black, 0.2);
+  transition: color 150ms ease-out, background-color 150ms ease-out;
+}
+.trash:drop(active) {
+  color: @destructive_fg_color;
+  background-color: @destructive_bg_color;
+}
+
+.update {
+  margin: 0 12px 10px;
+  padding: 6px 6px 6px 16px;
+  border-radius: 12px;
+  background-color: alpha(@accent_bg_color, 0.15);
 }
 
 /* After the drop: the rest steps aside at once, the folder is drawn by stage.rs. */

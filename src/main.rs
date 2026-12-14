@@ -1,24 +1,43 @@
 //! The window: drag the app onto the Applications folder to install it.
 
+mod demo;
+mod list;
 mod stage;
+mod welcome;
 
 use adw::prelude::*;
-use dragizy::{Dirs, Installed, Package};
+use anyhow::{Context, Result};
+use dragizy::apps::{App, Source};
+use dragizy::system::{Native, System};
+use dragizy::{Dirs, Package, history, update};
 use futures_channel::mpsc;
 use futures_util::StreamExt;
 use gtk::{gdk, gio, glib};
+use list::List;
 use stage::{Outcome, Stage};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use welcome::Welcome;
 
 const APP_ID: &str = "app.dragizy.Dragizy";
+const MIME: &str = "application/vnd.debian.binary-package";
 const ICON_SIZE: i32 = 112;
+/// Whether to start the updated Dragizy once this one has ended.
+static RESTART: AtomicBool = AtomicBool::new(false);
 
 fn main() -> glib::ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("dragizy {}", env!("CARGO_PKG_VERSION"));
+        return glib::ExitCode::SUCCESS;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--history") {
+        let file = Dirs::for_user().map(|d| history::file(&d));
+        let text = file.map(std::fs::read_to_string);
+        print!("{}", text.ok().and_then(Result::ok).unwrap_or_default());
         return glib::ExitCode::SUCCESS;
     }
     let app = adw::Application::builder()
@@ -36,25 +55,52 @@ fn main() -> glib::ExitCode {
         );
     });
     app.connect_activate(|app| {
-        Ui::new(app);
+        let ui = Ui::new(app);
+        ui.show_apps();
+        ui.welcome();
+        // Only now, so the first thing on screen is the right page.
+        ui.window.present();
     });
     app.connect_open(|app, files, _| {
         for file in files {
-            Ui::new(app).load(file.path());
+            let ui = Ui::new(app);
+            ui.load(file.path());
+            ui.window.present();
         }
     });
-    app.run()
+    let code = app.run();
+    // Only now, so an install in another window was not cut off.
+    if RESTART.load(Ordering::Relaxed)
+        && let Ok(dirs) = Dirs::for_user()
+    {
+        let _ = Command::new(update::program(&dirs)).spawn();
+    }
+    code
 }
 
 struct Ui {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     pages: gtk::Stack,
+    checking: gtk::ProgressBar,
+    steps: gtk::Label,
+    header: adw::HeaderBar,
+    back: gtk::Button,
+    add: gtk::Button,
+    list: List,
+    welcome: Welcome,
     problem: adw::StatusPage,
+    /// What can be done about it.
+    add_parts: gtk::Button,
+    open_native: gtk::Button,
+    use_system: gtk::Button,
+    report: gtk::Button,
     app: gtk::Box,
     app_icon: gtk::Image,
     app_name: gtk::Label,
     detail: gtk::Label,
+    /// Goes between the system's version and the file.
+    switch: gtk::Button,
     /// What is on screen before the drop, the folder in it, and what is drawn after.
     before: gtk::Box,
     folder: gtk::Overlay,
@@ -67,7 +113,13 @@ struct Ui {
     /// The file on screen, and its package once it is checked and until it is installed.
     file: RefCell<Option<PathBuf>>,
     package: RefCell<Option<Package>>,
-    installed: RefCell<Option<Installed>>,
+    /// The same app from the system's own packages, and whether that one is chosen.
+    native: RefCell<Option<Native>>,
+    from_system: Cell<bool>,
+    /// What to ask the system for, so the file works.
+    parts: RefCell<Vec<String>>,
+    /// The menu entry that Open starts.
+    entry: RefCell<Option<PathBuf>>,
     /// Counts loads, so a slow check of an earlier file cannot replace a later one.
     load: Cell<u32>,
 }
@@ -109,6 +161,7 @@ impl Ui {
             .build();
         let detail = gtk::Label::builder()
             .wrap(true)
+            .max_width_chars(60)
             .justify(gtk::Justification::Center)
             .css_classes(["dim-label", "caption"])
             .build();
@@ -121,6 +174,13 @@ impl Ui {
             .build();
         before.append(&row);
         before.append(&detail);
+        let switch = gtk::Button::builder()
+            .halign(gtk::Align::Center)
+            .margin_top(6)
+            .css_classes(["flat", "caption"])
+            .visible(false)
+            .build();
+        before.append(&switch);
 
         let stage = Stage::new();
         let status_title = gtk::Label::builder()
@@ -129,6 +189,7 @@ impl Ui {
             .build();
         let status_text = gtk::Label::builder()
             .wrap(true)
+            .max_width_chars(60)
             .justify(gtk::Justification::Center)
             .css_classes(["dim-label"])
             .build();
@@ -159,36 +220,66 @@ impl Ui {
         install.add_overlay(&stage);
         install.add_overlay(&status);
 
-        let choose = pill("Choose a File…", true);
-        let empty = adw::StatusPage::builder()
-            .icon_name("package-x-generic-symbolic")
-            .title("Drop a .deb here")
-            .child(&choose)
+        let list = List::new();
+        let problem = adw::StatusPage::builder().css_classes(["compact"]).build();
+        let add_parts = pill("Install the Missing Part", true);
+        let open_native = pill("Open", true);
+        let use_system = pill("Use the System’s Version", false);
+        let report = pill("Report This App…", false);
+        let choices = gtk::Box::builder()
+            .halign(gtk::Align::Center)
+            .spacing(10)
             .build();
-        let problem = adw::StatusPage::builder()
-            .icon_name("dialog-warning-symbolic")
-            .title("This app can’t be installed")
+        for button in [&add_parts, &open_native, &use_system, &report] {
+            button.set_visible(false);
+            choices.append(button);
+        }
+        problem.set_child(Some(&choices));
+        let checking = gtk::ProgressBar::builder().show_text(true).build();
+        // Room for all its lines from the start, so the bar stays where it is.
+        let steps = gtk::Label::builder()
+            .xalign(0.0)
+            .yalign(0.0)
+            .height_request(84)
+            .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .css_classes(["dim-label", "caption"])
             .build();
-        let checking = gtk::Spinner::builder()
-            .spinning(true)
-            .width_request(32)
-            .height_request(32)
+        let busy = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(14)
+            .width_request(340)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .build();
+        busy.append(&checking);
+        busy.append(&steps);
 
         let pages = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();
-        pages.add_named(&empty, Some("empty"));
-        pages.add_named(&checking, Some("checking"));
+        pages.add_named(&list.page, Some("apps"));
+        pages.add_named(&busy, Some("checking"));
         pages.add_named(&install, Some("install"));
         pages.add_named(&problem, Some("problem"));
+        let welcome = Welcome::new();
+        pages.add_named(&welcome.page, Some("welcome"));
 
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&pages));
         let view = adw::ToolbarView::builder().content(&toasts).build();
-        view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+        let header = adw::HeaderBar::new();
+        let back = gtk::Button::builder()
+            .icon_name("go-previous-symbolic")
+            .tooltip_text("All Applications")
+            .build();
+        let add = gtk::Button::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text("Install an App…")
+            .build();
+        header.pack_start(&back);
+        header.pack_start(&add);
+        view.add_top_bar(&header);
+        view.add_top_bar(&list.update);
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title("Install App")
@@ -202,11 +293,23 @@ impl Ui {
             window,
             toasts,
             pages,
+            checking,
+            steps,
+            header,
+            back,
+            add,
+            list,
+            welcome,
             problem,
+            add_parts,
+            open_native,
+            use_system,
+            report,
             app: app_box,
             app_icon,
             app_name,
             detail,
+            switch,
             before,
             folder,
             stage,
@@ -217,29 +320,38 @@ impl Ui {
             again,
             file: RefCell::default(),
             package: RefCell::default(),
-            installed: RefCell::default(),
+            native: RefCell::default(),
+            from_system: Cell::default(),
+            parts: RefCell::default(),
+            entry: RefCell::default(),
             load: Cell::default(),
         });
         ui.connect_drag(&target);
         ui.connect_shortcuts();
-        ui.connect_files(&choose);
-        ui.open.connect_clicked({
-            let ui = Rc::downgrade(&ui);
-            move |_| {
-                if let Some(ui) = ui.upgrade() {
-                    ui.open_app();
-                }
-            }
+        ui.connect_files();
+        ui.accept_removals();
+        ui.look_for_update();
+        ui.on_click(&ui.open, |ui| ui.open_app());
+        ui.on_click(&ui.open_native, |ui| ui.open_app());
+        ui.on_click(&ui.again, |ui| {
+            let file = ui.file.borrow().clone();
+            ui.load(file);
         });
-        ui.again.connect_clicked({
-            let ui = Rc::downgrade(&ui);
-            move |_| {
-                if let Some(ui) = ui.upgrade() {
-                    let file = ui.file.borrow().clone();
-                    ui.load(file);
-                }
-            }
+        ui.on_click(&ui.switch, |ui| {
+            ui.from_system.set(!ui.from_system.get());
+            ui.show_source();
         });
+        ui.on_click(&ui.use_system, |ui| {
+            ui.from_system.set(true);
+            ui.show_package();
+        });
+        ui.on_click(&ui.back, |ui| {
+            ui.load.set(ui.load.get() + 1);
+            ui.package.take();
+            ui.show_apps();
+        });
+        ui.on_click(&ui.add_parts, Self::install_parts);
+        ui.on_click(&ui.report, Self::report);
         ui.window.connect_close_request({
             let ui = Rc::downgrade(&ui);
             move |window| {
@@ -257,8 +369,16 @@ impl Ui {
         ui.window.connect_destroy(move |_| {
             keep.take();
         });
-        ui.window.present();
         ui
+    }
+
+    fn on_click(self: &Rc<Self>, button: &gtk::Button, act: impl Fn(&Rc<Self>) + 'static) {
+        let ui = Rc::downgrade(self);
+        button.connect_clicked(move |_| {
+            if let Some(ui) = ui.upgrade() {
+                act(&ui);
+            }
+        });
     }
 
     fn connect_drag(self: &Rc<Self>, target: &gtk::Box) {
@@ -291,6 +411,7 @@ impl Ui {
             let app = self.app.downgrade();
             move |_, _| {
                 if let Some(app) = app.upgrade() {
+                    app.remove_css_class("teach");
                     app.add_css_class("lifted");
                 }
             }
@@ -353,11 +474,10 @@ impl Ui {
     }
 
     /// A .deb can also be chosen, or dropped anywhere on the window.
-    fn connect_files(self: &Rc<Self>, choose: &gtk::Button) {
-        choose.connect_clicked({
-            let ui = Rc::downgrade(self);
-            move |_| {
-                let Some(ui) = ui.upgrade() else { return };
+    fn connect_files(self: &Rc<Self>) {
+        for button in [&self.list.choose, &self.add] {
+            self.on_click(button, |ui| {
+                let ui = ui.clone();
                 let filter = gtk::FileFilter::new();
                 filter.add_suffix("deb");
                 filter.set_name(Some("Apps (.deb)"));
@@ -367,8 +487,8 @@ impl Ui {
                         ui.load(file.path());
                     }
                 });
-            }
-        });
+            });
+        }
 
         let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         drop.connect_drop({
@@ -397,60 +517,276 @@ impl Ui {
         self.file.replace(Some(file.clone()));
         self.load.set(self.load.get() + 1);
         let load = self.load.get();
-        self.pages.set_visible_child_name("checking");
+        let progress = self.show_checking("Checking the app…");
 
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            let opened =
-                gio::spawn_blocking(move || Package::open(&file, &Dirs::for_user()?)).await;
+            let opened = gio::spawn_blocking(move || {
+                let report = |part: f64, step: &str| {
+                    let _ = progress.unbounded_send((part, step.to_owned()));
+                };
+                let package = Package::open_with(&file, &Dirs::for_user()?, report)?;
+                report(0.92, "Asking your system about it");
+                let system = System::detect();
+                let parts = package.problem.as_ref().map(|p| p.parts.clone());
+                let parts = parts.unwrap_or_default();
+                let (native, has_parts) = std::thread::scope(|scope| {
+                    let has = scope.spawn(|| system.as_ref().is_some_and(|s| s.has_parts(&parts)));
+                    let native = system.as_ref().and_then(|s| s.app(&package.name));
+                    (native, has.join().unwrap_or(false))
+                });
+                let parts = if has_parts { parts } else { Vec::new() };
+                let entry = native
+                    .as_ref()
+                    .filter(|n| n.installed)
+                    .and_then(|n| System::detect()?.menu_entry(&n.name));
+                anyhow::Ok((package, native, parts, entry))
+            })
+            .await;
             if load != ui.load.get() {
                 return;
             }
             match opened {
-                Ok(Ok(package)) => ui.show_package(package),
+                Ok(Ok(opened)) => ui.show_opened(opened),
                 Ok(Err(error)) => ui.show_problem(&error.to_string()),
                 Err(_) => ui.show_problem("This file could not be read."),
             }
         });
     }
 
-    fn show_problem(&self, reason: &str) {
-        self.problem
-            .set_description(Some(&glib::markup_escape_text(reason)));
-        self.pages.set_visible_child_name("problem");
+    /// Shows a bar, and under it the steps that are sent: how far along, and what it does.
+    fn show_checking(self: &Rc<Self>, text: &str) -> mpsc::UnboundedSender<(f64, String)> {
+        let (sender, mut steps) = mpsc::unbounded::<(f64, String)>();
+        self.checking.set_text(Some(text));
+        self.checking.set_fraction(0.0);
+        self.steps.set_label("");
+        self.show_page("checking");
+        let (ui, load) = (Rc::downgrade(self), self.load.get());
+        glib::spawn_future_local(async move {
+            let mut seen: Vec<String> = Vec::new();
+            while let Some((part, step)) = steps.next().await {
+                let Some(ui) = ui.upgrade().filter(|ui| ui.load.get() == load) else {
+                    return;
+                };
+                ui.checking.set_fraction(part);
+                if seen.last() != Some(&step) {
+                    seen.push(step);
+                    ui.steps.set_label(&listed(&seen));
+                }
+            }
+        });
+        sender
     }
 
-    fn show_package(&self, package: Package) {
+    fn show_page(&self, name: &str) {
+        let apps = name == "apps";
+        self.pages.set_visible_child_name(name);
+        self.header.set_show_title(apps);
+        self.back.set_visible(!apps && name != "welcome");
+        let filled = self.list.page.visible_child_name().as_deref() == Some("apps");
+        self.add.set_visible(apps && filled);
+        let update = self.list.newer.borrow().is_some();
+        self.list.update.set_reveal_child(apps && update);
+    }
+
+    fn show_problem(&self, reason: &str) {
+        self.show_message("This app can’t be installed", reason, &[]);
+    }
+
+    /// The app's icon with an exclamation mark on its corner.
+    fn with_mark(&self, icon: Option<&Path>) -> gdk::Paintable {
+        let scale = self.window.scale_factor();
+        let icon = load_icon(icon, scale).unwrap_or_else(|| {
+            gtk::IconTheme::for_display(&gtk::prelude::WidgetExt::display(&self.window))
+                .lookup_icon(
+                    "package-x-generic",
+                    &["application-x-executable"],
+                    ICON_SIZE,
+                    scale,
+                    gtk::TextDirection::None,
+                    gtk::IconLookupFlags::empty(),
+                )
+        });
+        let side = ICON_SIZE as f32;
+        let rect = gtk::graphene::Rect::new;
+        let picture = gtk::Snapshot::new();
+        icon.snapshot(&picture, side.into(), side.into());
+        let pill = |area: gtk::graphene::Rect, color: gdk::RGBA| {
+            let round = area.width().min(area.height()) / 2.0;
+            picture.push_rounded_clip(&gtk::gsk::RoundedRect::from_rect(area, round));
+            picture.append_color(&color, &area);
+            picture.pop();
+        };
+        let at = side - 42.0;
+        pill(rect(at, at, 42.0, 42.0), gdk::RGBA::WHITE);
+        pill(
+            rect(at + 3.0, at + 3.0, 36.0, 36.0),
+            gdk::RGBA::new(0.90, 0.38, 0.0, 1.0),
+        );
+        pill(rect(at + 18.5, at + 11.0, 5.0, 12.5), gdk::RGBA::WHITE);
+        pill(rect(at + 18.5, at + 26.0, 5.0, 5.0), gdk::RGBA::WHITE);
+        picture
+            .to_paintable(Some(&gtk::graphene::Size::new(side, side)))
+            .expect("the picture is not empty")
+    }
+
+    fn show_message(&self, title: &str, text: &str, choices: &[&gtk::Button]) {
+        let icon = self.package.borrow().as_ref().and_then(|p| p.icon.clone());
+        self.problem
+            .set_paintable(Some(&self.with_mark(icon.as_deref())));
+        self.problem.set_title(&glib::markup_escape_text(title));
+        self.problem
+            .set_description(Some(&glib::markup_escape_text(text)));
+        for button in [
+            &self.add_parts,
+            &self.open_native,
+            &self.use_system,
+            &self.report,
+        ] {
+            button.set_visible(choices.contains(&button));
+        }
+        self.show_page("problem");
+        if let Some(first) = choices.first() {
+            first.grab_focus();
+        }
+    }
+
+    /// The file that was dropped goes first. The system's version is there if it fails.
+    fn show_opened(&self, opened: (Package, Option<Native>, Vec<String>, Option<PathBuf>)) {
+        let (package, native, parts, entry) = opened;
+        let (title, problem) = (package.title.clone(), package.problem.clone());
+        self.package.replace(Some(package));
+        self.from_system.set(false);
+        self.native.replace(native.clone());
+        let can_open = entry.is_some();
+        self.entry.replace(entry);
+        self.add_parts.set_label(if parts.len() == 1 {
+            "Install the Missing Part"
+        } else {
+            "Install the Missing Parts"
+        });
+        let can_fix = !parts.is_empty();
+        self.parts.replace(parts);
+
+        let Some(problem) = problem else {
+            return self.show_package();
+        };
+        match native {
+            Some(native) if native.installed => {
+                let text = format!(
+                    "Your system has version {} and keeps it up to date.",
+                    native.version
+                );
+                let open = [&self.open_native];
+                let choices = if can_open { &open[..] } else { &[] };
+                self.show_message(&format!("{title} is already installed"), &text, choices);
+            }
+            native if can_fix => {
+                let text = format!(
+                    "{title} uses a few parts that are not on this computer yet.\n\
+                     Your system can add them. It asks for your password."
+                );
+                let choices = [&self.add_parts, &self.use_system];
+                let count = if native.is_some() { 2 } else { 1 };
+                self.show_message("Something is missing", &text, &choices[..count]);
+            }
+            Some(_) => {
+                self.from_system.set(true);
+                self.show_package();
+            }
+            None => self.show_message(
+                "This app can’t be installed",
+                &problem.text,
+                &[&self.report],
+            ),
+        }
+    }
+
+    fn show_package(&self) {
+        let package = self.package.borrow();
+        let Some(package) = package.as_ref() else {
+            return;
+        };
         let picture = load_icon(package.icon.as_deref(), self.window.scale_factor());
         match &picture {
             Some(picture) => self.app_icon.set_paintable(Some(picture)),
             None => self
                 .app_icon
-                .set_icon_name(Some("application-x-executable")),
+                .set_icon_name(Some(if package.commands().is_empty() {
+                    "application-x-executable"
+                } else {
+                    "utilities-terminal"
+                })),
         }
         self.window.set_title(Some(&package.title));
         self.app_name.set_label(&package.title);
-        let version = match &package.installed {
-            Some(old) if *old == package.version => {
-                format!("Version {old} is already installed. Drag to install it again.")
-            }
-            Some(old) => format!("Replaces {old} with {}", package.version),
-            None => format!("Version {}", package.version),
-        };
-        self.detail.set_label(&format!(
-            "{version}\nWho made this file is not checked. Only install apps you trust."
-        ));
         self.app
             .update_property(&[gtk::accessible::Property::Label(&format!(
                 "Install {}",
                 package.title
             ))]);
-        self.package.replace(Some(package));
         self.stage.clear();
         self.before.remove_css_class("gone");
         self.status.set_visible(false);
-        self.pages.set_visible_child_name("install");
+        self.show_page("install");
+        self.show_source();
+    }
+
+    /// Says where the app will come from, under the drag.
+    fn show_source(&self) {
+        let (package, native) = (self.package.borrow(), self.native.borrow());
+        let Some(package) = package.as_ref() else {
+            return;
+        };
+        if let Some(native) = native.as_ref().filter(|_| self.from_system.get()) {
+            let first = match &package.problem {
+                Some(problem) => format!(
+                    "{} Your system has its own version.",
+                    sentence(&problem.text)
+                ),
+                None => "This version gets updates with your system.".into(),
+            };
+            self.detail.set_text(&format!(
+                "{first}\nVersion {} from {}. Installing asks for your password.",
+                native.version, native.repository
+            ));
+            self.switch
+                .set_label(&format!("Use My File Instead ({})", package.version));
+        } else {
+            let version = match &package.installed {
+                Some(old) if *old == package.version => {
+                    format!("Version {old} is already installed. Drag to install it again.")
+                }
+                Some(old) => format!("Replaces {old} with {}", package.version),
+                None => match native.as_ref().filter(|n| n.installed) {
+                    Some(n) => format!(
+                        "Version {}. Your system already has {}.",
+                        package.version, n.version
+                    ),
+                    None => format!("Version {}", package.version),
+                },
+            };
+            self.detail.set_text(&format!(
+                "{version}\nWho made this file is not checked. Only install apps you trust."
+            ));
+            if let Some(native) = native.as_ref() {
+                self.switch
+                    .set_label(&format!("Your System Also Has {}", native.version));
+            }
+        }
+        self.switch.set_visible(
+            native.as_ref().is_some_and(|n| !n.installed) && package.problem.is_none(),
+        );
         self.app.grab_focus();
+        // Shows how, until the first app is installed.
+        let new_here = Dirs::for_user().is_ok_and(|d| App::list(&d).is_empty());
+        if new_here {
+            self.detail.set_markup(&format!(
+                "<b>Drag the icon onto the folder to install it.</b>\n{}",
+                glib::markup_escape_text(&self.detail.text())
+            ));
+            self.app.add_css_class("teach");
+        }
     }
 
     fn install(self: &Rc<Self>) {
@@ -472,8 +808,10 @@ impl Ui {
         self.status.set_visible(true);
 
         let (sender, mut steps) = mpsc::unbounded();
+        let native = self.native.borrow().clone();
+        let native = native.filter(|_| self.from_system.get());
         let work = gio::spawn_blocking(move || {
-            package.install_with(|part, step| {
+            let report = |part: f64, step: &str| {
                 let _ = sender.unbounded_send((part, step.to_owned()));
                 #[cfg(debug_assertions)] // to look at the slow case: DRAGIZY_SLOW=2000
                 if let Some(ms) = std::env::var("DRAGIZY_SLOW")
@@ -482,7 +820,11 @@ impl Ui {
                 {
                     std::thread::sleep(Duration::from_millis(ms));
                 }
-            })
+            };
+            match native {
+                Some(native) => install_native(&native, &package, &report),
+                None => package.install_with(report),
+            }
         });
         // Closing the window now must not cut the work off halfway.
         let hold = self.window.application().map(|app| app.hold());
@@ -506,10 +848,17 @@ impl Ui {
             let result = work.await;
             still.set(false);
             match result {
-                Ok(Ok(installed)) => {
-                    ui.installed.replace(Some(installed));
+                Ok(Ok(app)) => {
+                    let first = Dirs::for_user().is_ok_and(|d| App::list(&d).len() == 1);
+                    let text = match app.commands.as_slice() {
+                        [] if first => "From now on it is in your app menu.".into(),
+                        [] => String::new(),
+                        commands => format!("Type {} in a terminal.", commands.join(" or ")),
+                    };
+                    let next = app.entry.is_some().then_some(&ui.open);
+                    ui.entry.replace(app.entry.clone());
                     let _ = ui.stage.progress(1.0).await;
-                    ui.show_result(&format!("{title} is ready"), "", &ui.open);
+                    ui.show_result(&format!("{title} is ready"), &text, next);
                     ui.stage.finish(Outcome::Done).await;
                 }
                 failed => {
@@ -517,7 +866,11 @@ impl Ui {
                         Ok(Err(error)) => error.to_string(),
                         _ => "Something went wrong. Nothing else on your computer changed.".into(),
                     };
-                    ui.show_result(&format!("{title} was not installed"), &reason, &ui.again);
+                    ui.show_result(
+                        &format!("{title} was not installed"),
+                        &reason,
+                        Some(&ui.again),
+                    );
                     ui.stage.finish(Outcome::Problem).await;
                 }
             }
@@ -525,17 +878,18 @@ impl Ui {
         });
     }
 
-    fn show_result(&self, title: &str, text: &str, next: &gtk::Button) {
+    fn show_result(&self, title: &str, text: &str, next: Option<&gtk::Button>) {
         self.status_title.set_label(title);
         self.status_text.set_label(text);
         self.status_text.set_visible(!text.is_empty());
-        next.set_visible(true);
-        self.window.set_default_widget(Some(next));
-        next.grab_focus();
         self.status_title.announce(
             &format!("{title}. {text}"),
             gtk::AccessibleAnnouncementPriority::High,
         );
+        let Some(next) = next else { return };
+        next.set_visible(true);
+        self.window.set_default_widget(Some(next));
+        next.grab_focus();
         // Shown one frame later, so it fades in instead of starting out visible.
         let next = next.clone();
         glib::timeout_add_local_once(Duration::from_millis(30), move || {
@@ -543,31 +897,168 @@ impl Ui {
         });
     }
 
-    fn open_app(&self) {
-        let installed = self.installed.borrow();
-        let Some(installed) = installed.as_ref() else {
+    /// Asks the system for the libraries the file lacks, then looks at the file again.
+    fn install_parts(self: &Rc<Self>) {
+        let parts = self.parts.borrow().clone();
+        let progress = self.show_checking("Installing what is missing…");
+        let work = gio::spawn_blocking(move || {
+            let system = System::detect().context("This system has no zypper.")?;
+            let report = |part: f64, step: &str| {
+                let _ = progress.unbounded_send((part, step.to_owned()));
+            };
+            system.install_parts(&parts, &report)?;
+            for part in &parts {
+                history::add(&Dirs::for_user()?, "installed", "system", part, "");
+            }
+            anyhow::Ok(())
+        });
+        let hold = self.window.application().map(|app| app.hold());
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            match work.await {
+                Ok(Ok(())) => {
+                    let said = match ui.parts.borrow().len() {
+                        1 => "Your system added the missing part".to_owned(),
+                        count => format!("Your system added the {count} missing parts"),
+                    };
+                    ui.toasts.add_toast(adw::Toast::new(&said));
+                    let file = ui.file.borrow().clone();
+                    ui.load(file);
+                }
+                failed => {
+                    let reason = match failed {
+                        Ok(Err(error)) => error.to_string(),
+                        _ => "Something went wrong.".into(),
+                    };
+                    ui.show_message("The part was not installed", &reason, &[&ui.add_parts]);
+                }
+            }
+            drop(hold);
+        });
+    }
+
+    /// Opens a filled-in form on GitHub. Nothing is sent until the user sends it there.
+    fn report(self: &Rc<Self>) {
+        let package = self.package.borrow();
+        let (Some(package), Some(file)) = (package.as_ref(), self.file.borrow().clone()) else {
             return;
         };
-        let context = WidgetExt::display(&self.window).app_launch_context();
-        let id = installed.desktop_file.file_name().map(PathBuf::from);
-        let entry = gio::AppInfo::all()
-            .into_iter()
-            .find(|a| a.id().map(PathBuf::from) == id);
-        let opened = match entry {
-            Some(entry) => entry.launch(&[], Some(&context)),
-            // The menu has not noticed the new app yet.
-            None => gio::AppInfo::create_from_commandline(
-                glib::shell_quote(&installed.program),
-                None,
-                gio::AppInfoCreateFlags::NONE,
-            )
-            .and_then(|a| a.launch(&[], Some(&context))),
+        let problem = package.problem.as_ref().map(|p| p.text.clone());
+        let (name, version) = (package.name.clone(), package.version.clone());
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            let sum = gio::spawn_blocking(move || {
+                let out = Command::new("sha256sum")
+                    .arg("--")
+                    .arg(file)
+                    .output()
+                    .ok()?;
+                let text = String::from_utf8(out.stdout).ok()?;
+                // A name with odd characters puts a backslash in front.
+                let sum = text.split_whitespace().next()?.trim_start_matches('\\');
+                Some(sum.to_owned())
+            });
+            let sum = sum.await.ok().flatten().unwrap_or_default();
+            let system = glib::os_info("PRETTY_NAME").unwrap_or_default();
+            let fields = [
+                ("title", format!("{name}: does not work")),
+                ("app", name),
+                ("version", version),
+                ("system", system.to_string()),
+                ("sha256", sum),
+                ("what", problem.unwrap_or_default()),
+            ];
+            let mut address =
+                concat!(env!("CARGO_PKG_REPOSITORY"), "/issues/new?template=app.yml").to_owned();
+            for (key, value) in fields {
+                let value = glib::Uri::escape_string(&value, None, false);
+                address += &format!("&{key}={value}");
+            }
+            let opened = gtk::UriLauncher::new(&address)
+                .launch_future(Some(&ui.window))
+                .await;
+            if let Err(error) = opened {
+                ui.toasts.add_toast(adw::Toast::new(error.message()));
+            }
+        });
+    }
+
+    fn open_app(&self) {
+        let Some(entry) = self.entry.borrow().clone() else {
+            return;
         };
-        match opened {
+        match self.launch(&entry) {
             Ok(()) => self.window.close(),
-            Err(error) => self.toasts.add_toast(adw::Toast::new(error.message())),
+            Err(error) => self.toasts.add_toast(adw::Toast::new(&error)),
         }
     }
+
+    fn launch(&self, entry: &Path) -> Result<(), String> {
+        let context = WidgetExt::display(&self.window).app_launch_context();
+        let app = gio::AppInfo::all()
+            .into_iter()
+            .find(|a| a.id().map(PathBuf::from).as_deref() == entry.file_name().map(Path::new));
+        match app {
+            Some(app) => app
+                .launch(&[], Some(&context))
+                .map_err(|e| e.message().to_owned()),
+            // The menu has not noticed the new app yet.
+            None => Command::new("gio")
+                .arg("launch")
+                .arg(entry)
+                .spawn()
+                .map(drop)
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
+/// Installs the system's own version of the app in a file, and lists it with the others.
+fn install_native(native: &Native, file: &Package, report: &dyn Fn(f64, &str)) -> Result<App> {
+    let dirs = Dirs::for_user()?;
+    let system = System::detect().context("This system has no zypper.")?;
+    system.install_app(&native.name, report)?;
+    history::add(&dirs, "installed", "system", &native.name, &native.version);
+    let entry = system.menu_entry(&native.name);
+    let text = entry.as_ref().and_then(|e| std::fs::read_to_string(e).ok());
+    let icon = text
+        .as_deref()
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("Icon=")));
+    let app = App {
+        name: native.name.clone(),
+        title: file.title.clone(),
+        version: native.version.clone(),
+        source: Source::System,
+        icon: icon.unwrap_or_default().to_owned(),
+        commands: if entry.is_none() {
+            file.commands()
+        } else {
+            Vec::new()
+        },
+        entry,
+    };
+    app.save(&dirs)?;
+    Ok(app)
+}
+
+/// The last few steps, with a check mark at the ones that are done.
+fn listed(steps: &[String]) -> String {
+    let now = steps.len() - 1;
+    let line = |(i, step): (usize, &String)| {
+        let mark = if i < now { "✓" } else { "○" };
+        format!("{mark}  {step}")
+    };
+    let lines: Vec<_> = steps
+        .iter()
+        .enumerate()
+        .skip(now.saturating_sub(3))
+        .map(line)
+        .collect();
+    lines.join("\n")
+}
+
+fn sentence(text: &str) -> String {
+    format!("{}.", text.trim_end_matches('.'))
 }
 
 fn icon() -> gtk::Image {

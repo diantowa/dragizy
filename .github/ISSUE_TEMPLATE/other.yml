@@ -1,0 +1,10 @@
+name: Something else
+description: A bug in Dragizy itself, an idea, or a job you want to take.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is it?
+      description: For a bug, also say your system and what `dragizy --version` prints.
+    validations:
+      required: true

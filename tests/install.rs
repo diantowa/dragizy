@@ -109,7 +109,11 @@ impl Home {
             .unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
         text.lines()
-            .filter(|l| !l.ends_with("test.deb") && !l.contains("mimeinfo.cache"))
+            .filter(|l| {
+                !l.ends_with("test.deb")
+                    && !l.contains("mimeinfo.cache")
+                    && !l.ends_with("history.tsv")
+            })
             .map(str::to_owned)
             .collect()
     }
@@ -145,12 +149,11 @@ fn installs_updates_and_removes_without_leftovers() {
     let installed = package.install().unwrap();
 
     let program = home.dirs.apps.join("my-app/opt/My App/my-app");
-    assert_eq!(installed.program, program);
     assert_eq!(
         fs::read_link(home.dirs.bin.join("my-app")).unwrap(),
         program
     );
-    let entry = fs::read_to_string(&installed.desktop_file).unwrap();
+    let entry = fs::read_to_string(installed.entry.as_ref().unwrap()).unwrap();
     assert!(
         entry.contains(&format!("Exec=\"{}\" %U\n", program.display())),
         "{entry}"
@@ -217,13 +220,16 @@ fn says_why_a_package_will_not_work() {
         &b"[Desktop Entry]\nName=Tool\nExec=tool\n"[..],
         0o644,
     );
-    let fails = |control: &str, files: &[(&str, &[u8], u32)]| {
-        home.open(&home.deb(control, files, &[])).unwrap_err()
+    let fails = |control: &str, files: &[(&str, &[u8], u32)]| match home.open(&home.deb(
+        control,
+        files,
+        &[],
+    )) {
+        Ok(package) => package.problem.clone().expect("a problem").text,
+        Err(error) => error,
     };
 
-    assert!(
-        fails(&control("1"), &[("./usr/bin/tool", b"#!/bin/sh\n", 0o755)]).contains("not an app")
-    );
+    assert!(fails(&control("1"), &[("./usr/lib/libx.so", b"x", 0o644)]).contains("not an app"));
     assert!(
         fails(&control("1").replace("all", "mips"), &[entry]).contains("another kind of computer")
     );
@@ -277,4 +283,135 @@ fn clears_old_leftovers_only() {
     fs::File::open(&old).unwrap().set_modified(then).unwrap();
     Package::open(&home.app("1.0", &[]), &home.dirs).unwrap();
     assert!(!old.exists() && fresh.exists());
+}
+
+#[test]
+fn lists_what_it_installed() {
+    use dragizy::apps::{App, Source};
+    use dragizy::history;
+    let home = Home::new();
+    assert!(App::list(&home.dirs).is_empty());
+    let app = home.open(&home.app("1.0", &[])).unwrap().install().unwrap();
+    assert_eq!((app.title.as_str(), app.source), ("My App", Source::File));
+    assert!(Path::new(&app.icon).is_file() && app.commands.is_empty());
+    assert_eq!(App::list(&home.dirs), std::slice::from_ref(&app));
+
+    app.remove(&home.dirs).unwrap();
+    assert!(App::list(&home.dirs).is_empty());
+    assert_eq!(home.left(), Vec::<String>::new());
+
+    let history = fs::read_to_string(history::file(&home.dirs)).unwrap();
+    let lines: Vec<_> = history
+        .lines()
+        .map(|l| l.split_once('\t').unwrap().1)
+        .collect();
+    assert_eq!(
+        lines,
+        ["installed\tmy-app\t1.0\tfile", "removed\tmy-app\t1.0\tfile"]
+    );
+}
+
+#[test]
+fn installs_terminal_programs() {
+    let home = Home::new();
+    let files: [(&str, &[u8], u32); 3] = [
+        ("./usr/bin/tool", b"#!/bin/sh\n", 0o755),
+        ("./usr/bin/notes.txt", b"not a program", 0o644),
+        ("./usr/lib/tool/real", b"#!/bin/sh\n", 0o755),
+    ];
+    let deb = home.deb(
+        &control("1"),
+        &files,
+        &[("./usr/bin/tool2", "../lib/tool/real")],
+    );
+    let package = home.open(&deb).unwrap();
+    assert_eq!(package.commands(), ["tool", "tool2"]);
+    let app = package.install().unwrap();
+    assert_eq!((app.entry.as_ref(), app.commands.len()), (None, 2));
+    assert!(home.dirs.bin.join("tool2").is_file());
+    app.remove(&home.dirs).unwrap();
+    assert_eq!(home.left(), Vec::<String>::new());
+}
+
+#[test]
+fn leaves_whole_system_software_to_the_system() {
+    let home = Home::new();
+    let files: [(&str, &[u8], u32); 2] = [
+        ("./usr/bin/vpn", b"#!/bin/sh\n", 0o755),
+        ("./lib/systemd/system/vpn.service", b"", 0o644),
+    ];
+    let package = home.open(&home.deb(&control("1"), &files, &[])).unwrap();
+    assert!(
+        package
+            .problem
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("whole system")
+    );
+    assert!(package.install().is_err());
+    assert_eq!(home.left(), Vec::<String>::new());
+}
+
+#[test]
+fn understands_packages_that_count_on_their_script() {
+    // The menu entry is next to the app, and nothing links to the program.
+    let home = Home::new();
+    let entry = b"[Desktop Entry]\nName=Player\nExec=player %U\nIcon=player-client\n";
+    let files: [(&str, &[u8], u32); 4] = [
+        ("./opt/player/player", b"#!/bin/sh\n", 0o755),
+        ("./opt/player/player.desktop", entry, 0o644),
+        ("./opt/player/icons/player-linux-16.png", b"small", 0o644),
+        ("./opt/player/icons/player-linux-512.png", b"larger", 0o644),
+    ];
+    let package = home
+        .open(&home.deb(&control("1:2.0-3"), &files, &[]))
+        .unwrap();
+    assert_eq!(
+        (package.title.as_str(), package.version.as_str()),
+        ("Player", "2.0")
+    );
+    assert!(
+        package
+            .icon
+            .as_ref()
+            .unwrap()
+            .ends_with("player-linux-512.png")
+    );
+    let app = package.install().unwrap();
+    let text = fs::read_to_string(app.entry.as_ref().unwrap()).unwrap();
+    assert!(text.contains("my-app/opt/player/player %U"), "{text}");
+    app.remove(&home.dirs).unwrap();
+
+    // The menu entry is a link to one elsewhere in the package.
+    let files = [
+        ("./opt/player/player", &b"#!/bin/sh\n"[..], 0o755),
+        ("./opt/player/p.desktop", &entry[..], 0o644),
+    ];
+    let link = (
+        "./usr/share/applications/p.desktop",
+        "/opt/player/p.desktop",
+    );
+    let package = home
+        .open(&home.deb(&control("1"), &files, &[link]))
+        .unwrap();
+    assert_eq!(package.title, "Player");
+}
+
+#[test]
+fn explains_other_kinds_of_files() {
+    let home = Home::new();
+    let cases: [(&str, &[u8], &str); 5] = [
+        ("a.rpm", b"\xed\xab\xee\xdb\x03\x00\x00\x00", ".rpm file"),
+        ("a.AppImage", b"\x7fELF\x02\x01\x01\x00", "AppImage"),
+        ("setup.exe", b"MZ\x90\x00\x03\x00\x00\x00", "Windows"),
+        ("a.zip", b"PK\x03\x04\x14\x00\x00\x00", "compressed folder"),
+        ("a.txt", b"only some text", "not a .deb"),
+    ];
+    for (name, content, expected) in cases {
+        let file = home.dir.path().join(name);
+        fs::write(&file, content).unwrap();
+        let error = home.open(&file).unwrap_err();
+        assert!(error.contains(expected), "{name}: {error}");
+    }
 }

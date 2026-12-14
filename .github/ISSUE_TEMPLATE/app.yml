@@ -1,0 +1,39 @@
+name: I tried an app
+description: It worked, or it didn't. Both help.
+title: "App name: works / does not work"
+body:
+  - type: input
+    id: app
+    attributes:
+      label: App
+      placeholder: discord
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Its version
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      placeholder: openSUSE Leap 16.1
+    validations:
+      required: true
+  - type: input
+    id: sha256
+    attributes:
+      label: SHA-256 of the file
+      description: Shows that we look at the same file. `sha256sum file.deb` prints it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Did it install? Did it open? What did Dragizy say?
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where is the file from?
+      description: The page you downloaded it from.

@@ -1,0 +1,133 @@
+//! The list of apps that Dragizy installed, whether from a file or from the system.
+//! One small text file each, so the window can show all of them in one place.
+
+use crate::{Dirs, history, system::System};
+use anyhow::{Context, Result};
+use gtk::glib;
+use std::fs;
+use std::path::PathBuf;
+
+const GROUP: &str = "App";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    File,
+    System,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
+    /// The package name, which is unique together with the source.
+    pub name: String,
+    pub title: String,
+    pub version: String,
+    pub source: Source,
+    /// An image file or the name of an icon.
+    pub icon: String,
+    /// What to open it with. None for a program that is used in a terminal.
+    pub entry: Option<PathBuf>,
+    /// The commands to type, for such a program.
+    pub commands: Vec<String>,
+}
+
+impl App {
+    /// Every app that is still there, by title.
+    pub fn list(dirs: &Dirs) -> Vec<Self> {
+        let records = fs::read_dir(folder(dirs)).into_iter().flatten().flatten();
+        let mut apps: Vec<_> = records
+            .filter_map(|record| {
+                let app = Self::read(&record.path())?;
+                if !app.is_there(dirs) {
+                    // Removed in another way, such as with zypper.
+                    let _ = fs::remove_file(record.path());
+                    return None;
+                }
+                Some(app)
+            })
+            .collect();
+        apps.sort_by_key(|a| a.title.to_lowercase());
+        apps
+    }
+
+    fn is_there(&self, dirs: &Dirs) -> bool {
+        match (self.source, &self.entry) {
+            (Source::File, _) => dirs.apps.join(&self.name).join(".files").is_file(),
+            (Source::System, Some(entry)) => entry.exists(),
+            (Source::System, None) => System::has(&self.name),
+        }
+    }
+
+    fn read(record: &std::path::Path) -> Option<Self> {
+        let file = glib::KeyFile::new();
+        file.load_from_file(record, glib::KeyFileFlags::NONE).ok()?;
+        let get = |key| file.string(GROUP, key).ok().map(String::from);
+        Some(Self {
+            name: get("Package")?,
+            title: get("Title")?,
+            version: get("Version")?,
+            source: match get("From")?.as_str() {
+                "file" => Source::File,
+                "system" => Source::System,
+                _ => return None,
+            },
+            icon: get("Icon").unwrap_or_default(),
+            entry: get("Entry").map(PathBuf::from),
+            commands: get("Commands")
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+
+    pub fn save(&self, dirs: &Dirs) -> Result<()> {
+        let file = glib::KeyFile::new();
+        file.set_string(GROUP, "Package", &self.name);
+        file.set_string(GROUP, "Title", &self.title);
+        file.set_string(GROUP, "Version", &self.version);
+        file.set_string(GROUP, "From", self.source.as_str());
+        file.set_string(GROUP, "Icon", &self.icon);
+        if let Some(entry) = &self.entry {
+            file.set_string(GROUP, "Entry", &entry.to_string_lossy());
+        }
+        file.set_string(GROUP, "Commands", &self.commands.join(" "));
+        fs::create_dir_all(folder(dirs))?;
+        fs::write(self.record(dirs), file.to_data())?;
+        Ok(())
+    }
+
+    /// Removes the app. Its data and settings stay.
+    pub fn remove(&self, dirs: &Dirs) -> Result<()> {
+        match self.source {
+            Source::File => crate::remove(&self.name, dirs)?,
+            Source::System => {
+                let system = System::detect().context("This system has no zypper.")?;
+                system.remove_app(&self.name, &self.title)?;
+                history::add(dirs, "removed", "system", &self.name, &self.version);
+                let _ = fs::remove_file(self.record(dirs));
+            }
+        }
+        Ok(())
+    }
+
+    fn record(&self, dirs: &Dirs) -> PathBuf {
+        record(dirs, self.source, &self.name)
+    }
+}
+
+impl Source {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::System => "system",
+        }
+    }
+}
+
+pub(crate) fn record(dirs: &Dirs, source: Source, name: &str) -> PathBuf {
+    folder(dirs).join(format!("{name}.{}", source.as_str()))
+}
+
+fn folder(dirs: &Dirs) -> PathBuf {
+    dirs.share.join("dragizy/apps")
+}

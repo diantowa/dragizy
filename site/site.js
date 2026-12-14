@@ -11,22 +11,26 @@ $('#long').innerHTML=[
  ['rm -r opt usr control.tar.xz data.tar.xz debian-binary','Clean up, then do it all again for the next version'],
 ].map(([c,n])=>`<li><code>${c}</code><span>${n}</span></li>`).join('');
 
-$('#no').innerHTML=['This app is made for another kind of computer (arm64).','Demo App needs parts this system does not have: libfoo.so.1','This package is not an app: it has nothing to open from the menu.']
+$('#no').innerHTML=['This app is made for another kind of computer (arm64).','Demo VPN needs parts that run for the whole system.','This package is not an app: it has nothing to open or to run.']
  .map(t=>`<li><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" d="M20.500 6.200a4 4 0 0 1 7 0l16.300 29.600a4 4 0 0 1-3.500 6H7.700a4 4 0 0 1-3.500-6z"/><path d="M24 17v12" stroke="#fafafa" stroke-width="4" stroke-linecap="round"/><circle cx="24" cy="35.500" r="2.400" fill="#fafafa"/></svg><h3>This app can’t be installed</h3><p>${t}</p></li>`).join('');
 
 $('#grid').innerHTML=[
- ['','Opens .deb files','Into your home folder, without a password.','52% 30%'],
- ['try-a-real-package','Try one real app','Drop in a .deb you use and report what happened. Version 0.2 gets built on this.','No code, ten minutes'],
- ['find-the-native-version','Find the native version','Look in the distribution, the vendor’s repository and the openSUSE Build Service first.','Rust, starts in src/lib.rs'],
- ['','Checks before you drag','Wrong computer, missing library, no app inside.','60% 40%'],
+ ['','Opens .deb files','Apps and terminal programs, into your home folder, without a password.','52% 30%'],
+ ['try-a-real-package','Try one real app','Open a .deb you use and report what happened, also when it just worked.','No code, ten minutes'],
  ['paste-a-command','Read a pasted command','Turn “sudo dnf install vlc” into an icon, without running the text.','Rust, a new file'],
- ['','Replaces cleanly','A newer file swaps the old version and its leftovers.','35% 72%'],
- ['rpm-files','Hand over .rpm files','Through the system’s package manager, with real progress in the bar.','Rust and D-Bus'],
- ['','Waits for open apps','Asks you to quit first, then lets you try again.','90% 20%'],
- ['appimage','Take in AppImages','Read the name and icon, move it into place, add it to the menu.','Rust, next to src/archive.rs'],
- ['applications-window','The Applications window','Click to open, drag to the trash to remove. The removing is written.','GTK 4 and design'],
- ['','Mouse or keyboard','Drag, double-click or Enter, in light and dark.','75% 62%'],
+ ['','Checks before you drag','Wrong computer, missing library, no app inside.','60% 40%'],
+ ['rpm-files','Hand over .rpm files','Through the system’s package manager, with real progress in the bar.','Planned for 0.3. Rust, starts in src/system.rs'],
+ ['','Adds what is missing','One button, if your system has the library. Your system asks for the password.','35% 72%'],
+ ['appimage','Take in AppImages','Read the name and icon, move it into place, add it to the menu.','Planned for 0.3. Rust, next to src/archive.rs'],
+ ['','Knows your system’s version','When the file can’t work, you get the app your system has. openSUSE first.','90% 20%'],
+ ['app-updates','Announce app updates','Only with a list the maker signed, and always asking first.','Rust and signatures'],
+ ['','The Applications window','Everything you installed in one place. Drag an app to the trash to remove it.','75% 62%'],
+ ['terminal','Work in the terminal','Install, list and remove without a window, also where there is no desktop.','Planned for 0.4. Rust, uses src/lib.rs'],
+ ['','Shows every step','What it unpacks, downloads and installs, while it happens.','48% 75%'],
+ ['','Mouse or keyboard','Drag, double-click or Enter, in light and dark.','20% 45%'],
  ['fedora-ubuntu','Your distribution','Run it on Fedora, Ubuntu or Arch and fix what breaks.','Packaging'],
+ ['','Updates itself','It says when there is a newer Dragizy. You press Update.','66% 35%'],
+ ['other-languages','Speak your language','Tell us which text confused you. Translating starts with 0.3.','Words, no code'],
 ].map(([id,h,p,x])=>id?`<li><a class="open${id==='try-a-real-package'?' easy':''}" href="${guide+id}"><h3>${h}</h3><p>${p}</p><small>${x}</small></a></li>`:`<li><div class="done" style="--at:${x}"><h3>${h}</h3><p>${p}</p></div></li>`).join('');
 
 // Where each part of a package goes. The bands show one picture, cut into paths.

@@ -1,0 +1,25 @@
+//! What was installed, when and from where: one line of text each, only on this computer.
+
+use crate::Dirs;
+use gtk::glib;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::PathBuf;
+
+pub fn file(dirs: &Dirs) -> PathBuf {
+    dirs.share.join("dragizy/history.tsv")
+}
+
+/// A history that cannot be written never stops an install.
+pub fn add(dirs: &Dirs, action: &str, from: &str, name: &str, version: &str) {
+    let now = glib::DateTime::now_local().and_then(|t| t.format("%Y-%m-%d %H:%M"));
+    let fields = [now.as_deref().unwrap_or("?"), action, name, version, from];
+    let line = fields.map(|f| f.replace(['\t', '\n'], " ")).join("\t") + "\n";
+    let file = file(dirs);
+    let _ = file.parent().map(fs::create_dir_all);
+    let _ = File::options()
+        .create(true)
+        .append(true)
+        .open(file)
+        .and_then(|mut f| f.write_all(line.as_bytes()));
+}
