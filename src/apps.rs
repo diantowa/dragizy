@@ -35,9 +35,16 @@ impl App {
             .filter_map(|record| {
                 let app = Self::read(&record.path())?;
                 if !app.is_there(dirs) {
-                    // Removed in another way, such as with zypper.
+                    // Removed in another way, such as with zypper or by deleting its folder.
+                    if app.source == Source::File {
+                        crate::clear_leftovers(&app.name, dirs);
+                    }
                     let _ = fs::remove_file(record.path());
                     return None;
+                }
+                if app.source == Source::File && !kept_list(&app.name, dirs).exists() {
+                    // Installed by 0.3.0 or older.
+                    let _ = keep_list(&app.name, dirs);
                 }
                 Some(app)
             })
@@ -125,6 +132,17 @@ impl Source {
 
 pub(crate) fn record(dirs: &Dirs, source: Source, name: &str) -> PathBuf {
     folder(dirs).join(format!("{name}.{}", source.as_str()))
+}
+
+/// A copy of the list of files outside the app's folder, for when someone deletes that folder.
+pub(crate) fn kept_list(name: &str, dirs: &Dirs) -> PathBuf {
+    folder(dirs).join(format!("{name}.files"))
+}
+
+pub(crate) fn keep_list(name: &str, dirs: &Dirs) -> Result<()> {
+    fs::create_dir_all(folder(dirs))?;
+    fs::copy(dirs.apps.join(name).join(".files"), kept_list(name, dirs))?;
+    Ok(())
 }
 
 fn folder(dirs: &Dirs) -> PathBuf {

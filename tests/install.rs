@@ -1,3 +1,4 @@
+use dragizy::apps::App;
 use dragizy::{Dirs, Kind, Package, installed_version, remove};
 use std::fs;
 use std::io::Write;
@@ -310,6 +311,47 @@ fn leaves_other_peoples_files_alone() {
 }
 
 #[test]
+fn installs_again_after_someone_deleted_the_folder() {
+    let home = Home::new();
+    let folder = home.dirs.apps.join("my-app");
+    let entry = home.dirs.share.join("applications/my-app.desktop");
+    let list = home.dirs.share.join("dragizy/apps/my-app.files");
+    let command = home.dirs.bin.join("my-app");
+    let install = || home.open(&home.app("1.0", &[])).unwrap().install();
+
+    // Straight away, and after Dragizy was open in between.
+    for look in [false, true] {
+        install().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        if look {
+            assert_eq!(App::list(&home.dirs), []);
+            assert!(!entry.exists());
+            assert!(fs::symlink_metadata(&command).is_err());
+        }
+    }
+    // Installed by 0.3.0, which kept no second list.
+    install().unwrap();
+    fs::remove_file(&list).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    install().unwrap();
+    assert!(command.exists());
+    // Looking at the list adds the second one.
+    fs::remove_file(&list).unwrap();
+    assert_eq!(App::list(&home.dirs).len(), 1);
+    assert!(list.exists());
+    remove("my-app", &home.dirs).unwrap();
+    assert_eq!(home.left(), Vec::<String>::new());
+
+    // Not if the menu entry is someone else's by now.
+    install().unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    fs::write(&entry, "mine").unwrap();
+    assert_eq!(App::list(&home.dirs), []);
+    assert_eq!(fs::read(&entry).unwrap(), b"mine");
+    assert!(install().is_err());
+}
+
+#[test]
 fn says_why_a_package_will_not_work() {
     let home = Home::new();
     let entry = (
@@ -385,7 +427,7 @@ fn clears_old_leftovers_only() {
 
 #[test]
 fn lists_what_it_installed() {
-    use dragizy::apps::{App, Source};
+    use dragizy::apps::Source;
     use dragizy::history;
     let home = Home::new();
     assert!(App::list(&home.dirs).is_empty());

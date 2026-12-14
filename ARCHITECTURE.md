@@ -95,7 +95,7 @@ In the window, slow work runs in `gio::spawn_blocking`; its result comes back to
 | `~/.local/opt/.new.XXXX/` | A package being looked at. Deleted when the window closes |
 | `~/.local/bin/<command>` | A link to the program |
 | `~/.local/share/applications/`, `icons/`, `mime/` | Menu entry, icons, file types |
-| `~/.local/share/dragizy/apps/` | One small text file per app in the list |
+| `~/.local/share/dragizy/apps/` | One small text file per app in the list, and a copy of its `.files` in case someone deletes the app's folder by hand |
 | `~/.local/share/dragizy/history.tsv` | When, what, name, version, from. `dragizy --history` shows it |
 
 `Dirs::for_user` uses `XDG_DATA_HOME` in place of `~/.local/share` when it is set.

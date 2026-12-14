@@ -244,6 +244,10 @@ impl Package {
             home.display()
         );
 
+        if !home.exists() {
+            clear_leftovers(&self.name, &self.dirs);
+        }
+
         report(0.15, "Getting the files ready");
         // Everything that can fail on the package's content happens before the old version goes.
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
@@ -266,7 +270,16 @@ impl Package {
                 files.push((to, fs::read(&file)?));
             }
         }
-        let ours = owned_files(&home);
+        let mut ours = owned_files(&home);
+        // Dragizy 0.3.0 and older kept the list of files only in the folder that is gone now.
+        if !home.exists() && files.iter().any(|(to, _)| leads_into(to, &home)) {
+            let entries = self.dirs.share.join("applications");
+            let left = files.iter().map(|(to, _)| to);
+            ours.extend(
+                left.filter(|to| !to.starts_with(&entries) || leads_into(to, &home))
+                    .cloned(),
+            );
+        }
         if let Some((taken, _)) = files
             .iter()
             .find(|(to, _)| to.exists() && !ours.contains(to))
@@ -297,7 +310,11 @@ impl Package {
             .programs
             .iter()
             .map(|(name, program)| (self.dirs.bin.join(name), home.join(program)))
-            .filter(|(link, _)| fs::symlink_metadata(link).is_err() || ours.contains(link))
+            .filter(|(link, _)| {
+                fs::symlink_metadata(link).is_err()
+                    || ours.contains(link)
+                    || leads_into(link, &home)
+            })
             .collect();
         list.extend(links.iter().map(|(link, _)| link.clone()));
         for gone in ours.iter().filter(|f| !list.contains(f)) {
@@ -309,6 +326,7 @@ impl Package {
             .map(|f| f.to_string_lossy().into_owned() + "\n")
             .collect();
         fs::write(home.join(".files"), lines.concat())?;
+        apps::keep_list(&self.name, &self.dirs)?;
         fs::write(home.join(".version"), format!("{}\n", self.version))?;
         report(0.75, "Adding it to your apps");
         for (to, content) in &files {
@@ -369,6 +387,7 @@ pub fn remove(name: &str, dirs: &Dirs) -> Result<()> {
     for file in owned_files(&home) {
         let _ = fs::remove_file(file);
     }
+    let _ = fs::remove_file(apps::kept_list(name, dirs));
     let version = installed_version(name, dirs).unwrap_or_default();
     fs::remove_dir_all(&home)?;
     refresh(dirs);
@@ -382,8 +401,49 @@ pub fn installed_version(name: &str, dirs: &Dirs) -> Option<String> {
 }
 
 fn owned_files(home: &Path) -> HashSet<PathBuf> {
-    let list = fs::read_to_string(home.join(".files")).unwrap_or_default();
+    listed_files(&home.join(".files"))
+}
+
+fn listed_files(list: &Path) -> HashSet<PathBuf> {
+    let list = fs::read_to_string(list).unwrap_or_default();
     list.lines().map(PathBuf::from).collect()
+}
+
+/// Whether this menu entry or command opens something in the app's folder.
+fn leads_into(file: &Path, home: &Path) -> bool {
+    match fs::read_link(file) {
+        Ok(to) => to.starts_with(home),
+        Err(_) => {
+            file.extension() == Some(OsStr::new("desktop"))
+                && fs::read_to_string(file)
+                    .is_ok_and(|text| text.contains(&format!("{}/", home.display())))
+        }
+    }
+}
+
+/// Clears the menu entry, icons and commands of an app whose folder someone deleted by hand.
+/// They lead nowhere, and they would be in the way of installing it again.
+fn clear_leftovers(name: &str, dirs: &Dirs) {
+    let (home, list) = (dirs.apps.join(name), apps::kept_list(name, dirs));
+    let files = listed_files(&list);
+    // Without the folder for all apps, its disk may just not be there right now.
+    if files.is_empty() || home.exists() || !dirs.apps.is_dir() {
+        return;
+    }
+    let checkable =
+        |f: &&PathBuf| f.starts_with(&dirs.bin) || f.extension() == Some(OsStr::new("desktop"));
+    // The same app may have come back in another way. Then the icons are in use.
+    let taken = files
+        .iter()
+        .filter(checkable)
+        .any(|f| fs::symlink_metadata(f).is_ok() && !leads_into(f, &home));
+    for file in &files {
+        if leads_into(file, &home) || (!taken && !checkable(&file)) {
+            let _ = fs::remove_file(file);
+        }
+    }
+    let _ = fs::remove_file(list);
+    refresh(dirs);
 }
 
 /// Clears unpacked packages left behind when the app was killed or the power went out.

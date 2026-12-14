@@ -1,5 +1,10 @@
 # Changes
 
+## 0.3.1
+
+- If you deleted an app's folder by hand, you can install that app again. Its dead menu entry
+  goes away by itself the next time you open Dragizy.
+
 ## 0.3.0
 
 New:

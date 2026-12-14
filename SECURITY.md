@@ -41,4 +41,4 @@ version tag can't be changed afterwards.
 Releases from 0.2.0 on are built on GitHub from the public code, which signs where each one
 came from:
 
-    gh attestation verify dragizy-v0.3.0-linux-x86_64.tar.gz --repo diantowa/dragizy
+    gh attestation verify dragizy-v0.3.1-linux-x86_64.tar.gz --repo diantowa/dragizy

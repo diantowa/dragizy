@@ -115,7 +115,7 @@ says which text confused you is worth more.
 For whoever looks after the project:
 
 1. Set the version in `Cargo.toml`, run `cargo build`, and add it to CHANGELOG.md.
-2. Commit, then `git tag v0.3.0 && git push origin main v0.3.0`.
+2. Commit, then `git tag v0.3.1 && git push origin main v0.3.1`.
 3. GitHub builds it, tests it, signs where it was built, and publishes the release.
 
 Everyone who has Dragizy is offered the new version within a day, so try it first, as in
